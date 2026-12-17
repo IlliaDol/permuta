@@ -2,8 +2,10 @@ package io.github.illiadol.scramblelock.data
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
-import io.github.illiadol.scramblelock.keypad.KeypadLayouts
 import io.github.illiadol.scramblelock.keypad.SymbolSets
 import io.github.illiadol.scramblelock.notifications.Notifications
 import io.github.illiadol.scramblelock.security.AuthSession
@@ -40,6 +42,10 @@ class LockStore private constructor(context: Context) {
     private var recoveryIterations: Int = CodeHasher.DEFAULT_ITERATIONS
     private var recoveryToken: String? = null
     private val failedAttempts = ArrayDeque<FailedAttempt>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var decryptFailures = 0
+    private var nextDecryptAttemptAt = 0L
+    private val loadRetry = Runnable { retryLoad() }
 
     @Volatile
     private var status: VaultStatus = VaultStatus.RETRY_LATER
@@ -313,6 +319,7 @@ class LockStore private constructor(context: Context) {
      */
     @Synchronized
     fun eraseAll() {
+        clearDecryptRetries()
         prefs.edit().clear().commit()
         runCatching { VaultCipher.deleteKey() }
         locks = emptyList()
@@ -367,7 +374,9 @@ class LockStore private constructor(context: Context) {
     private fun ensureLoaded() {
         if (status != VaultStatus.RETRY_LATER) return
         val stored = prefs.getString(KEY_VAULT, null) ?: return
-        if (!isKeyguardLocked()) load()
+        if (isKeyguardLocked()) return
+        if (SystemClock.elapsedRealtime() < nextDecryptAttemptAt) return
+        load()
     }
 
     private fun isKeyguardLocked(): Boolean =
@@ -384,43 +393,87 @@ class LockStore private constructor(context: Context) {
             migratePlain(stored)
             return
         }
-        val json = VaultCipher.decrypt(stored)
-        if (json == null) {
-            handleDecryptFailure()
-            return
+        when (val result = VaultCipher.decrypt(stored)) {
+            is VaultDecryptResult.Success -> {
+                if (!parseVault(result.plaintext)) {
+                    handleDecryptFailure(DecryptFailureKind.PERMANENT)
+                    return
+                }
+                clearDecryptRetries()
+                status = VaultStatus.OK
+            }
+            is VaultDecryptResult.Failure -> handleDecryptFailure(result.kind)
         }
-        if (!parseVault(json)) {
-            handleDecryptFailure()
-            return
-        }
-        status = VaultStatus.OK
     }
 
     /** Retries loading after a failure. Never overwrites an unreadable vault. */
     @Synchronized
     fun reload(): VaultStatus {
-        if (status != VaultStatus.OK) load()
+        if (status != VaultStatus.OK) {
+            clearDecryptRetries()
+            load()
+        }
         return status
     }
 
-    private fun handleDecryptFailure() {
+    /** Runs one delayed retry after a retryable decrypt failure, without resetting the count. */
+    @Synchronized
+    private fun retryLoad() {
+        if (status != VaultStatus.RETRY_LATER) return
+        if (isKeyguardLocked()) return
+        load()
+    }
+
+    /**
+     * Retryable Keystore failures get a few short retries before the vault is declared
+     * unreadable. Permanent failures (missing key, bad tag, unrecoverable key, damaged JSON)
+     * fail closed immediately. While the keyguard is locked, every failure is retry later.
+     */
+    private fun handleDecryptFailure(kind: DecryptFailureKind) {
         locks = emptyList()
         assignments = emptyMap()
         recoveryToken = null
         if (isKeyguardLocked()) {
             // The Keystore key may be unavailable while the phone is locked. Retry later.
+            decryptFailures = 0
+            nextDecryptAttemptAt = 0L
+            mainHandler.removeCallbacks(loadRetry)
             status = VaultStatus.RETRY_LATER
-        } else {
-            status = VaultStatus.UNREADABLE
-            Notifications.vaultUnreadable(appContext)
+            return
         }
+        if (kind == DecryptFailureKind.PERMANENT) {
+            markUnreadable()
+            return
+        }
+        decryptFailures += 1
+        if (decryptFailures > MAX_DECRYPT_RETRIES) {
+            markUnreadable()
+            return
+        }
+        status = VaultStatus.RETRY_LATER
+        nextDecryptAttemptAt = SystemClock.elapsedRealtime() + DECRYPT_RETRY_DELAY_MS
+        mainHandler.removeCallbacks(loadRetry)
+        mainHandler.postDelayed(loadRetry, DECRYPT_RETRY_DELAY_MS)
+    }
+
+    private fun markUnreadable() {
+        mainHandler.removeCallbacks(loadRetry)
+        nextDecryptAttemptAt = 0L
+        status = VaultStatus.UNREADABLE
+        Notifications.vaultUnreadable(appContext)
+    }
+
+    private fun clearDecryptRetries() {
+        decryptFailures = 0
+        nextDecryptAttemptAt = 0L
+        mainHandler.removeCallbacks(loadRetry)
     }
 
     /** One-time migration of a legacy "plain:" vault into the encrypted format. */
     private fun migratePlain(stored: String) {
         val json = VaultCipher.decryptLegacyPlain(stored)
         if (json == null || !parseVault(json)) {
-            handleDecryptFailure()
+            handleDecryptFailure(DecryptFailureKind.PERMANENT)
             return
         }
         status = VaultStatus.OK
@@ -485,92 +538,20 @@ class LockStore private constructor(context: Context) {
     }
 
     /**
-     * Parses the decrypted vault. Any damaged lock or assignment entry makes the whole vault
-     * unreadable (fail closed) instead of silently dropping it. Dropping the admin lock used to
-     * turn off the owner gate and the tamper guard.
+     * Applies the strictly parsed vault. Any damaged lock or assignment entry makes the whole
+     * vault unreadable (fail closed) instead of silently dropping it.
      */
     private fun parseVault(json: String): Boolean {
-        val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
-        val array = root.optJSONArray("locks") ?: return false
-        val parsedLocks = mutableListOf<LockProfile>()
-        for (i in 0 until array.length()) {
-            val obj = array.optJSONObject(i) ?: return false
-            val lock = parseLock(obj) ?: return false
-            parsedLocks += lock
-        }
-        if (parsedLocks.map { it.id }.toSet().size != parsedLocks.size) return false
-        if (parsedLocks.count { it.admin } > 1) return false
-        val ids = parsedLocks.filterNot { it.admin }.map { it.id }.toSet()
-        val parsedAssignments = mutableMapOf<String, String>()
-        val assignObj = root.optJSONObject("assignments") ?: return false
-        for (pkg in assignObj.keys()) {
-            val lockId = assignObj.optString(pkg, "")
-            if (pkg.isBlank() || lockId !in ids) return false
-            parsedAssignments[pkg] = lockId
-        }
-        val parsedFailed = mutableListOf<FailedAttempt>()
-        val failedArray = root.optJSONArray("failedAttempts")
-        if (failedArray != null) {
-            for (i in 0 until failedArray.length()) {
-                val obj = failedArray.optJSONObject(i) ?: continue
-                val lockId = obj.optString("lockId", "")
-                val lockName = obj.optString("lockName", "")
-                val timestamp = obj.optLong("timestamp", 0L)
-                if (lockId.isNotBlank() && timestamp > 0L) {
-                    parsedFailed += FailedAttempt(lockId, lockName, timestamp)
-                }
-            }
-        }
-        locks = parsedLocks
-        assignments = parsedAssignments
+        val parsed = VaultParser.parse(json) ?: return false
+        locks = parsed.locks
+        assignments = parsed.assignments
         failedAttempts.clear()
-        parsedFailed.takeLast(MAX_FAILED_ATTEMPTS).forEach { failedAttempts.addLast(it) }
-        recoverySalt = root.optString("recoverySalt", "").takeIf { it.isNotBlank() }
-        recoveryHash = root.optString("recoveryHash", "").takeIf { it.isNotBlank() }
-        recoveryIterations = root.optInt("recoveryIterations", CodeHasher.DEFAULT_ITERATIONS).takeIf { it > 0 }
-            ?: CodeHasher.DEFAULT_ITERATIONS
+        parsed.failedAttempts.takeLast(MAX_FAILED_ATTEMPTS).forEach { failedAttempts.addLast(it) }
+        recoverySalt = parsed.recoverySalt
+        recoveryHash = parsed.recoveryHash
+        recoveryIterations = parsed.recoveryIterations
         recoveryToken = null
-        if (locks.none { it.admin }) {
-            recoverySalt = null
-            recoveryHash = null
-        }
         return true
-    }
-
-    private fun parseLock(obj: JSONObject): LockProfile? {
-        val id = obj.optString("id", "").takeIf { it.isNotBlank() } ?: return null
-        val name = obj.optString("name", "").trim().ifEmpty { "Lock" }
-        val charset = obj.optString("charset", "")
-        if (!SymbolSets.isAllowedCharset(charset)) return null
-        val length = obj.optInt("length", 0)
-        if (length !in SymbolSets.MIN_CODE_LENGTH..SymbolSets.MAX_CODE_LENGTH) return null
-        val preset = CharsetPreset.entries.firstOrNull { it.name == obj.optString("preset", "") }
-            ?: CharsetPreset.CUSTOM
-        val keypadMode = KeypadMode.entries.firstOrNull { it.name == obj.optString("keypadMode", "") }
-            ?: KeypadMode.AUTO_EVERY_ATTEMPT
-        val rawLayout = obj.optString("layout", charset)
-        val layout = if (KeypadLayouts.isValidLayout(rawLayout, charset)) rawLayout else charset
-        val salt = obj.optString("salt", "").takeIf { it.isNotBlank() } ?: return null
-        val hash = obj.optString("hash", "").takeIf { it.isNotBlank() } ?: return null
-        if (decode(salt) == null || decode(hash) == null) return null
-        val iterations = obj.optInt("iterations", CodeHasher.ITERATIONS_LEGACY)
-        if (iterations <= 0) return null
-        val kdfVersion = obj.optInt("kdfVersion", CodeHasher.KDF_VERSION_LEGACY)
-        val admin = obj.optBoolean("admin", false)
-        return LockProfile(
-            id = id,
-            name = name,
-            charset = charset,
-            length = length,
-            preset = preset,
-            keypadMode = keypadMode,
-            layout = layout,
-            salt = salt,
-            hash = hash,
-            iterations = iterations,
-            kdfVersion = kdfVersion,
-            admin = admin,
-        )
     }
 
     /** Encrypts and commits. Refuses to write while the vault is not readable. */
@@ -638,6 +619,8 @@ class LockStore private constructor(context: Context) {
         private const val LEGACY_LOCKED_APPS = "locked_apps"
         private const val LEGACY_SHUFFLE_MODE = "shuffle_mode"
         private const val MAX_FAILED_ATTEMPTS = 50
+        private const val MAX_DECRYPT_RETRIES = 3
+        private const val DECRYPT_RETRY_DELAY_MS = 250L
 
         @Volatile
         private var instance: LockStore? = null

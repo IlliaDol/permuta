@@ -384,7 +384,7 @@ fun SetupScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     InfoLine("AccessibilityService sees which app comes to the front. Only the app name is used, and nothing leaves your phone.")
-                    InfoLine("The Permuta app is locked with a 6-digit owner code. You enter it to open the app or change locks. The session lasts 60 seconds and clears when you leave the app or turn off the screen.")
+                    InfoLine("The Permuta app is locked with a 6-digit owner code. You enter it to open the app or change locks. The session lasts 60 seconds without activity, extends when you touch the app, and clears when you leave the app or turn off the screen.")
                     InfoLine("The lock screen uses an Accessibility overlay window, so Permuta does not need Display over other apps. Settings, installer, store and OEM security screens are guarded when they show Permuta's own app label.")
                     InfoLine("Each lock has its own code, symbols and keypad. One lock can protect one app or several apps.")
                     InfoLine("Unlocking an app unlocks that app only. Other apps in the same lock still ask for the code.")
@@ -411,7 +411,7 @@ fun SetupScreen(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "Permuta 1.5.4 · Open source under the MIT License",
+                    text = "Permuta 1.5.5 · Open source under the MIT License",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

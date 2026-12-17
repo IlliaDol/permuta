@@ -42,6 +42,8 @@ class AppLockAccessibilityService : AccessibilityService() {
     private var lastTamperContentCheckAt = 0L
     private var lastFailClosedAt = 0L
     private val tamperToken = Any()
+    private val homeToken = Any()
+    private var relockRetriesLeft = 0
     private val selfLabels by lazy {
         listOf(getString(R.string.app_name), getString(R.string.accessibility_service_label))
             .filter { it.isNotBlank() }
@@ -62,6 +64,8 @@ class AppLockAccessibilityService : AccessibilityService() {
                     hideOverlay()
                     handler.removeCallbacks(relockCheck)
                     handler.removeCallbacksAndMessages(tamperToken)
+                    handler.removeCallbacksAndMessages(homeToken)
+                    relockRetriesLeft = 0
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> scheduleRelockCheck()
             }
@@ -102,20 +106,20 @@ class AppLockAccessibilityService : AccessibilityService() {
         if (isTransient(pkg)) return
         val activeOverlay = overlay?.takeIf { it.isShowing }
         if (activeOverlay != null) {
-            val target = activeOverlay.targetPackage
+            val target = activeOverlay.targetPackage ?: return
             if (pkg == target) return
-            if (pkg == packageName) {
-                // Our own overlay can emit window events. Ignore them unless another app is
-                // really in front below the overlay.
-                val actual = foregroundAppPackage()
-                if (actual == null || actual == packageName || actual == target) return
-                cancelOverlay()
-                handleForegroundPackage(actual)
-                return
+            // Foreign window events do not prove that the locked app left the front.
+            // Assistants, edge panels, permission dialogs and split-screen changes can emit
+            // events while the target is still the top app. Check the real front app first.
+            val actual = foregroundAppPackage()?.takeUnless { isTransient(it) }
+            when (val action = decideOverlayEvent(target, pkg, packageName, actual)) {
+                OverlayAction.Keep -> return
+                is OverlayAction.DropAndEvaluate -> {
+                    cancelOverlay()
+                    handleForegroundPackage(action.packageName)
+                    return
+                }
             }
-            // The lock belongs to the app that opened it. If another app comes to the front,
-            // drop this lock and evaluate the new app.
-            cancelOverlay()
         } else if (pkg == packageName) {
             val actual = foregroundAppPackage()
             if (actual != null && actual != packageName) {
@@ -232,12 +236,35 @@ class AppLockAccessibilityService : AccessibilityService() {
         return false
     }
 
+    /**
+     * After screen on or user present, lock the real foreground app again. Slow ROMs can report
+     * a null or transient window for a moment after unlock, so retry for up to 3 seconds.
+     */
     private fun relockIfProtectedForeground() {
-        if (isKeyguardLocked()) return
-        val pkg = foregroundAppPackage() ?: return
-        if (isTransient(pkg) || pkg == packageName) return
+        if (isKeyguardLocked()) {
+            retryRelockCheck()
+            return
+        }
+        val pkg = foregroundAppPackage()
+        if (pkg == null || isTransient(pkg)) {
+            if (relockRetriesLeft > 0) {
+                retryRelockCheck()
+            } else {
+                // The screen is unlocked but the front app cannot be read: fail closed.
+                failClosed()
+            }
+            return
+        }
+        if (pkg == packageName) return
         LockState.lockAll()
         handleForegroundPackage(pkg)
+    }
+
+    private fun retryRelockCheck() {
+        if (relockRetriesLeft <= 0) return
+        relockRetriesLeft -= 1
+        handler.removeCallbacks(relockCheck)
+        handler.postDelayed(relockCheck, RELOCK_RETRY_MS)
     }
 
     private fun showLockScreen(targetPackage: String, lockId: String, mode: OverlayMode, note: String?) {
@@ -310,19 +337,19 @@ class AppLockAccessibilityService : AccessibilityService() {
     }
 
     private fun exitToHomeFromLock() {
+        val target = overlay?.targetPackage ?: foregroundPackage
         LockState.lockAll()
         LockState.lockScreenVisible = false
         foregroundPackage = null
-        hideOverlay()
-        goHome()
+        goHomeThenHideOverlay(target)
     }
 
     private fun failClosed(unreadable: Boolean = false, degraded: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
+        val target = overlay?.targetPackage ?: foregroundPackage
         LockState.lockAll()
         LockState.lockScreenVisible = false
         foregroundPackage = null
-        hideOverlay()
         if (unreadable || degraded) {
             if (now - lastFailClosedAt > FAIL_CLOSED_THROTTLE_MS) {
                 lastFailClosedAt = now
@@ -332,14 +359,46 @@ class AppLockAccessibilityService : AccessibilityService() {
                 }
             }
         }
-        goHome()
+        goHomeThenHideOverlay(target)
     }
 
     private fun hideOverlay() {
         overlay?.hide()
     }
 
-    private fun goHome() {
+    /**
+     * Sends the phone home with GLOBAL_ACTION_HOME first. ROMs with background-activity-start
+     * limits can silently block a HOME intent, so the overlay is hidden only after the real
+     * front app changes. If HOME does not work, a shown lock overlay stays in place (fail closed).
+     */
+    private fun goHomeThenHideOverlay(targetPackage: String?, attempt: Int = 0) {
+        if (attempt == 0 || attempt % HOME_ACTION_RETRY_EVERY == 0) {
+            val performed = runCatching {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            }.getOrDefault(false)
+            if (!performed) startHomeActivity()
+        }
+        handler.removeCallbacksAndMessages(homeToken)
+        handler.postAtTime(
+            Runnable {
+                val front = foregroundAppPackage()
+                if (front != null && front != targetPackage) {
+                    hideOverlay()
+                    foregroundPackage = front
+                    LockState.onForegroundChanged(front)
+                    handleForegroundPackage(front)
+                    return@Runnable
+                }
+                if (attempt < MAX_HOME_RETRIES) {
+                    goHomeThenHideOverlay(targetPackage, attempt + 1)
+                }
+            },
+            homeToken,
+            SystemClock.uptimeMillis() + HOME_CHECK_DELAY_MS,
+        )
+    }
+
+    private fun startHomeActivity() {
         runCatching {
             startActivity(
                 Intent(Intent.ACTION_MAIN)
@@ -351,7 +410,8 @@ class AppLockAccessibilityService : AccessibilityService() {
 
     private fun scheduleRelockCheck() {
         handler.removeCallbacks(relockCheck)
-        handler.postDelayed(relockCheck, RELOCK_CHECK_DELAY_MS)
+        relockRetriesLeft = MAX_RELOCK_RETRIES
+        relockCheck.run()
     }
 
     /** Topmost application (non-overlay) window package, including Permuta itself. */
@@ -416,7 +476,11 @@ class AppLockAccessibilityService : AccessibilityService() {
     }
 
     private companion object {
-        const val RELOCK_CHECK_DELAY_MS = 500L
+        const val RELOCK_RETRY_MS = 250L
+        const val MAX_RELOCK_RETRIES = 12
+        const val HOME_CHECK_DELAY_MS = 100L
+        const val MAX_HOME_RETRIES = 20
+        const val HOME_ACTION_RETRY_EVERY = 4
         const val UNLOCK_FRONT_RETRY_MS = 40L
         const val MAX_UNLOCK_FRONT_RETRIES = 4
         const val TAMPER_RETRY_MS = 250L

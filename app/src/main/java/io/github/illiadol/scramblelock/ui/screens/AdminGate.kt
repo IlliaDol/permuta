@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -127,6 +128,16 @@ fun ScrambleLockGate() {
     }
 
     val status = remember(revision) { store.vaultStatus() }
+    LaunchedEffect(status, revision) {
+        // A retryable vault decrypt failure retries a few times with a short delay. Refresh
+        // the waiting screen when it finishes while the app is in front.
+        if (status == VaultStatus.RETRY_LATER &&
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) {
+            delay(300)
+            revision += 1
+        }
+    }
     val admin = remember(revision, status) { store.adminLock() }
     val darkTheme = when (themeMode) {
         ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
@@ -179,7 +190,21 @@ fun ScrambleLockGate() {
         }
 
         else -> {
-            ScrambleLockRoot()
+            // Sliding owner session: any touch in the app extends the valid session.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                AuthSession.touch()
+                            }
+                        }
+                    },
+            ) {
+                ScrambleLockRoot()
+            }
             if (failedLog.isNotEmpty()) {
                 FailedAttemptsDialog(
                     attempts = failedLog,
@@ -300,6 +325,14 @@ private fun HoldToEraseButton(
 
 private enum class OnboardStep { ENTER_CODE, CONFIRM_CODE, SHOW_RECOVERY }
 
+private data class PendingAdminSetup(
+    val profile: LockProfile,
+    val recoverySalt: ByteArray,
+    val recoveryHash: ByteArray,
+    val iterations: Int,
+    val recoveryCode: String,
+)
+
 @Composable
 private fun OnboardingScreen(
     store: LockStore,
@@ -310,7 +343,7 @@ private fun OnboardingScreen(
     var firstCode by remember { mutableStateOf<CharArray?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var recoveryCode by remember { mutableStateOf<String?>(null) }
+    var pendingSetup by remember { mutableStateOf<PendingAdminSetup?>(null) }
     var resetKey by remember { mutableLongStateOf(0L) }
     var reshuffleKey by remember { mutableLongStateOf(0L) }
     var shakeKey by remember { mutableLongStateOf(0L) }
@@ -435,13 +468,15 @@ private fun OnboardingScreen(
                                                         kdfVersion = CodeHasher.KDF_VERSION_CURRENT,
                                                         admin = true,
                                                     )
-                                                    val ok = store.createAdminLock(
-                                                        profile,
-                                                        recoverySalt,
-                                                        recoveryHash,
-                                                        CodeHasher.DEFAULT_ITERATIONS,
+                                                    // Keep the admin lock in memory only. It is saved
+                                                    // after the owner confirms the recovery code.
+                                                    PendingAdminSetup(
+                                                        profile = profile,
+                                                        recoverySalt = recoverySalt,
+                                                        recoveryHash = recoveryHash,
+                                                        iterations = CodeHasher.DEFAULT_ITERATIONS,
+                                                        recoveryCode = recovery,
                                                     )
-                                                    if (ok) recovery else null
                                                 } catch (_: Exception) {
                                                     null
                                                 } finally {
@@ -450,10 +485,10 @@ private fun OnboardingScreen(
                                             }
                                             busy = false
                                             if (created != null) {
-                                                recoveryCode = created
+                                                pendingSetup = created
                                                 step = OnboardStep.SHOW_RECOVERY
                                             } else {
-                                                error = "Could not save the owner code. Try again."
+                                                error = "Could not prepare the owner code. Try again."
                                                 resetEntry()
                                                 step = OnboardStep.ENTER_CODE
                                             }
@@ -481,7 +516,7 @@ private fun OnboardingScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                text = RecoveryCode.format(recoveryCode.orEmpty()),
+                                text = RecoveryCode.format(pendingSetup?.recoveryCode.orEmpty()),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
@@ -491,7 +526,8 @@ private fun OnboardingScreen(
                             Spacer(Modifier.height(10.dp))
                             Text(
                                 text = "Write this 16-character recovery code down and keep it somewhere safe. " +
-                                    "It is shown only once. It can reset your owner code if you forget it. " +
+                                    "Your owner code is not saved until you tap the button below. " +
+                                    "It can reset your owner code if you forget it. " +
                                     "Permuta stores only a hash of it.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -500,17 +536,44 @@ private fun OnboardingScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            recoveryCode = null
-                            onFinished()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text("I wrote it down")
+                    if (busy) {
+                        CircularProgressIndicator()
+                    } else {
+                        Button(
+                            onClick = {
+                                val pending = pendingSetup
+                                if (pending != null) {
+                                    busy = true
+                                    error = null
+                                    scope.launch {
+                                        val saved = withContext(Dispatchers.Default) {
+                                            store.createAdminLock(
+                                                pending.profile,
+                                                pending.recoverySalt,
+                                                pending.recoveryHash,
+                                                pending.iterations,
+                                            )
+                                        }
+                                        busy = false
+                                        if (saved) {
+                                            pendingSetup = null
+                                            onFinished()
+                                        } else {
+                                            pendingSetup = null
+                                            error = "Could not save the owner code. Try again."
+                                            resetEntry()
+                                            step = OnboardStep.ENTER_CODE
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Text("I wrote it down")
+                        }
                     }
                 }
             }
@@ -601,6 +664,15 @@ private fun OwnerUnlockScreen(
 
 private enum class RecoveryStep { ENTER_RECOVERY, NEW_CODE, CONFIRM_CODE, SHOW_NEW_RECOVERY }
 
+private data class PendingRecoveryReset(
+    val token: String,
+    val profile: LockProfile,
+    val recoverySalt: ByteArray,
+    val recoveryHash: ByteArray,
+    val iterations: Int,
+    val recoveryCode: String,
+)
+
 @Composable
 private fun RecoveryResetScreen(
     store: LockStore,
@@ -615,12 +687,16 @@ private fun RecoveryResetScreen(
     var newFirst by remember { mutableStateOf<CharArray?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var newRecovery by remember { mutableStateOf<String?>(null) }
+    var pendingReset by remember { mutableStateOf<PendingRecoveryReset?>(null) }
     var lockoutUntil by remember { mutableLongStateOf(0L) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var resetKey by remember { mutableLongStateOf(0L) }
     var reshuffleKey by remember { mutableLongStateOf(0L) }
     var shakeKey by remember { mutableLongStateOf(0L) }
+
+    DisposableEffect(Unit) {
+        onDispose { store.cancelRecoveryReset() }
+    }
 
     LaunchedEffect(lockoutUntil) {
         while (true) {
@@ -854,14 +930,16 @@ private fun RecoveryResetScreen(
                                                             kdfVersion = CodeHasher.KDF_VERSION_CURRENT,
                                                             admin = true,
                                                         )
-                                                        val ok = store.completeRecoveryReset(
-                                                            resetToken,
-                                                            profile,
-                                                            recoverySalt,
-                                                            recoveryHash,
-                                                            CodeHasher.DEFAULT_ITERATIONS,
+                                                        // Keep the reset in memory only. It is saved
+                                                        // after the owner confirms the new recovery code.
+                                                        PendingRecoveryReset(
+                                                            token = resetToken,
+                                                            profile = profile,
+                                                            recoverySalt = recoverySalt,
+                                                            recoveryHash = recoveryHash,
+                                                            iterations = CodeHasher.DEFAULT_ITERATIONS,
+                                                            recoveryCode = recovery,
                                                         )
-                                                        if (ok) recovery else null
                                                     }
                                                 } catch (_: Exception) {
                                                     null
@@ -871,12 +949,11 @@ private fun RecoveryResetScreen(
                                             }
                                             busy = false
                                             if (created != null) {
-                                                recoveryToken = null
-                                                newRecovery = created
+                                                pendingReset = created
                                                 step = RecoveryStep.SHOW_NEW_RECOVERY
                                             } else {
                                                 recoveryToken = null
-                                                error = "Could not save the new owner code. Enter your recovery code again."
+                                                error = "Could not prepare the new owner code. Enter your recovery code again."
                                                 resetEntry()
                                                 step = RecoveryStep.ENTER_RECOVERY
                                             }
@@ -903,7 +980,7 @@ private fun RecoveryResetScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                text = RecoveryCode.format(newRecovery.orEmpty()),
+                                text = RecoveryCode.format(pendingReset?.recoveryCode.orEmpty()),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
@@ -912,7 +989,8 @@ private fun RecoveryResetScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                text = "This is your new recovery code. It is shown only once. Write it down and keep it safe.",
+                                text = "This is your new recovery code. Your new owner code is not saved until " +
+                                    "you tap the button below. Write it down and keep it safe.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -920,17 +998,47 @@ private fun RecoveryResetScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            newRecovery = null
-                            onFinished()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text("I wrote it down")
+                    if (busy) {
+                        CircularProgressIndicator()
+                    } else {
+                        Button(
+                            onClick = {
+                                val pending = pendingReset
+                                if (pending != null) {
+                                    busy = true
+                                    error = null
+                                    scope.launch {
+                                        val saved = withContext(Dispatchers.Default) {
+                                            store.completeRecoveryReset(
+                                                pending.token,
+                                                pending.profile,
+                                                pending.recoverySalt,
+                                                pending.recoveryHash,
+                                                pending.iterations,
+                                            )
+                                        }
+                                        busy = false
+                                        pendingReset = null
+                                        if (saved) {
+                                            recoveryToken = null
+                                            onFinished()
+                                        } else {
+                                            recoveryToken = null
+                                            store.cancelRecoveryReset()
+                                            error = "Could not save the new owner code. Enter your recovery code again."
+                                            resetEntry()
+                                            step = RecoveryStep.ENTER_RECOVERY
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Text("I wrote it down")
+                        }
                     }
                 }
             }

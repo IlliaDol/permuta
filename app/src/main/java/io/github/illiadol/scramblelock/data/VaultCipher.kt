@@ -4,10 +4,20 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+enum class DecryptFailureKind { PERMANENT, RETRYABLE }
+
+sealed interface VaultDecryptResult {
+    data class Success(val plaintext: String) : VaultDecryptResult
+    data class Failure(val kind: DecryptFailureKind) : VaultDecryptResult
+}
 
 /**
  * Encrypts the lock vault with an AES-256-GCM key held by Android Keystore.
@@ -17,6 +27,10 @@ import javax.crypto.spec.GCMParameterSpec
  * reads an existing key. It never creates a new key, so a lost key is reported as an unreadable
  * vault instead of being silently replaced. Older values marked "plain:" can be read once
  * through [decryptLegacyPlain] for migration only.
+ *
+ * [decrypt] also classifies failures. A missing key, a bad GCM tag or padding, an unrecoverable
+ * key and a malformed value cannot be fixed by a retry ([DecryptFailureKind.PERMANENT]).
+ * Keystore or provider availability errors may clear on their own ([DecryptFailureKind.RETRYABLE]).
  */
 object VaultCipher {
     private const val KEY_ALIAS = "scramblelock_vault_v1"
@@ -24,6 +38,7 @@ object VaultCipher {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val KEYSTORE_PREFIX = "ks1:"
     private const val LEGACY_PLAIN_PREFIX = "plain:"
+    private const val MAX_CAUSE_DEPTH = 8
 
     /** Encrypts [plaintext] or throws. Never returns plaintext. Creates the key if it is missing. */
     fun encrypt(plaintext: String): String {
@@ -37,18 +52,64 @@ object VaultCipher {
         return KEYSTORE_PREFIX + iv + ":" + body
     }
 
-    /** Decrypts a Keystore-encrypted vault. Returns null on any failure. Never creates a key. */
-    fun decrypt(stored: String): String? = runCatching {
-        require(stored.startsWith(KEYSTORE_PREFIX)) { "Unsupported vault format" }
+    /**
+     * Decrypts a Keystore-encrypted vault and reports why a failure happened. Never creates a
+     * key and never returns plaintext on failure.
+     */
+    fun decrypt(stored: String): VaultDecryptResult {
+        if (!stored.startsWith(KEYSTORE_PREFIX)) {
+            return VaultDecryptResult.Failure(DecryptFailureKind.PERMANENT)
+        }
         val parts = stored.removePrefix(KEYSTORE_PREFIX).split(":", limit = 2)
-        require(parts.size == 2) { "Broken vault value" }
-        val key = getKeyOrNull() ?: error("Vault key is missing")
-        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-        val body = Base64.decode(parts[1], Base64.NO_WRAP)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-        String(cipher.doFinal(body), Charsets.UTF_8)
-    }.getOrNull()
+        if (parts.size != 2) {
+            return VaultDecryptResult.Failure(DecryptFailureKind.PERMANENT)
+        }
+        val iv: ByteArray
+        val body: ByteArray
+        try {
+            iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            body = Base64.decode(parts[1], Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            return VaultDecryptResult.Failure(DecryptFailureKind.PERMANENT)
+        }
+        val key = try {
+            getKeyOrNull()
+        } catch (error: Exception) {
+            return VaultDecryptResult.Failure(classifyDecryptFailure(error))
+        }
+        if (key == null) {
+            // A missing key is permanent: decrypt never creates a replacement key.
+            return VaultDecryptResult.Failure(DecryptFailureKind.PERMANENT)
+        }
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            val plaintext = String(cipher.doFinal(body), Charsets.UTF_8)
+            VaultDecryptResult.Success(plaintext)
+        } catch (error: Exception) {
+            VaultDecryptResult.Failure(classifyDecryptFailure(error))
+        }
+    }
+
+    /**
+     * Permanent failures cannot be fixed by retrying. Any other exception (for example a
+     * temporarily unavailable Keystore provider) is treated as retryable.
+     */
+    internal fun classifyDecryptFailure(error: Throwable): DecryptFailureKind {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < MAX_CAUSE_DEPTH) {
+            when (current) {
+                is AEADBadTagException,
+                is BadPaddingException,
+                is UnrecoverableKeyException,
+                -> return DecryptFailureKind.PERMANENT
+            }
+            current = current.cause
+            depth += 1
+        }
+        return DecryptFailureKind.RETRYABLE
+    }
 
     fun isLegacyPlain(stored: String): Boolean = stored.startsWith(LEGACY_PLAIN_PREFIX)
 

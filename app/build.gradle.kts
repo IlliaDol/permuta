@@ -46,8 +46,8 @@ android {
         applicationId = "io.github.illiadol.scramblelock"
         minSdk = 29
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.5.4"
+        versionCode = 11
+        versionName = "1.5.5"
     }
 
     signingConfigs {
@@ -103,4 +103,5 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

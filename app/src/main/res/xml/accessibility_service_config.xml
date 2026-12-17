@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- android:isAccessibilityTool is not set, so it defaults to false. Permuta is an app locker,
+     not a disability accessibility tool; declaring true would misstate the service to users
+     and to the system disclosure. The overlay works with the default false value. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"

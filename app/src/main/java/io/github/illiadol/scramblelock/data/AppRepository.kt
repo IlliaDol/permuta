@@ -14,9 +14,14 @@ data class LockableApp(
 )
 
 /**
- * Settings, installers, stores and OEM security/app-management packages that the accessibility
- * service watches with its label check. They cannot be assigned a normal app lock, so they are
- * skipped in the app list.
+ * Settings, installers, stores, Play Protect and OEM security/app-management packages that the
+ * accessibility service watches with its label check. They cannot be assigned a normal app
+ * lock, so they are skipped in the app list. This list is best effort: OEM packages differ by
+ * model and ROM.
+ *
+ * Launchers are not listed here. A launcher shows Permuta's label on the home screen and in
+ * the app list, so a label check on a launcher would lock the home screen. Launchers are
+ * skipped in the app list instead.
  */
 object TamperGuardPackages {
     val all: Set<String> = setOf(
@@ -28,6 +33,8 @@ object TamperGuardPackages {
         "com.android.permissioncontroller",
         "com.android.vending",
         "com.google.android.apps.security.securitycenter",
+        // Google Play services: Play Protect scan and uninstall warning screens (best effort).
+        "com.google.android.gms",
         // Samsung
         "com.samsung.android.lool",
         "com.samsung.android.sm",
