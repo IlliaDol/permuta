@@ -48,8 +48,8 @@ android {
         applicationId = "io.github.illiadol.scramblelock"
         minSdk = 29
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 8
+        versionName = "1.5.2"
     }
 
     signingConfigs {

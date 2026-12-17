@@ -27,13 +27,13 @@ Permuta does **not** request `INTERNET`, `SYSTEM_ALERT_WINDOW` ("Display over ot
 
 - **App name:** Permuta
 - **Package name:** `io.github.illiadol.scramblelock`
-- **Version:** 1.5.1 (versionCode 6)
+- **Version:** 1.5.2 (versionCode 8)
 - **License:** MIT (see [LICENSE](LICENSE))
 - **Min Android:** 8.0 (API 29) · **Target:** Android 17 (API 37) · **Compiled with:** SDK 37.2
 
 ## Screenshots
 
-These images are rendered from Compose previews (not from a physical phone). The lock screen, layout editor and search screens look the same in 1.5.1.
+These images are rendered from Compose previews (not from a physical phone). The lock screen, layout editor and search screens look the same in 1.5.2.
 
 | Lock screen, digits (dark) | Lock screen, letters + digits (dark) | Lock screen, manual layout (light) |
 | --- | --- | --- |
@@ -45,10 +45,15 @@ These images are rendered from Compose previews (not from a physical phone). The
 
 ## Features
 
-### New in 1.5.1
+### New in 1.5.2
+
+- **Restored the original simple lock icon.** The launcher icon and `docs/logo.png` are the simple white padlock on dark navy `#0B1020`, as in ScrambleLock 1.0.0 and 1.1.0: a rounded shackle, a rounded body and a keyhole. The adaptive icon uses the original vector foreground for both the normal and monochrome layers, and legacy PNG icons are included for all densities. The P padlock mark is kept only as `docs/logo-p.png` and `docs/logo-p.svg`.
+- **Version 1.5.2 (versionCode 8).** The in-app footer shows 1.5.2.
+
+### New in 1.5.0
 
 - **Renamed to Permuta.** The app label, screens, notifications, setup guide and README now use the name **Permuta**. The package name stays `io.github.illiadol.scramblelock`, so existing installs and data keep working.
-- **New launcher icon.** The app icon is the shuffled keypad logo with the amber 0: the digits 7-2-9, 4-0-6, 1-8-3 on a dark rounded square (`docs/logo.png`). The white padlock "P" mark on black is an extra file, not the app icon: `docs/logo-p.png` and `docs/logo-p.svg`.
+- **Launcher icon.** A simple white padlock on dark navy `#0B1020`, with legacy PNG icons, an adaptive icon and a monochrome icon for Android 13+ themed icons. The logo is at `docs/logo.png`.
 - **All 1.4.0 features are kept.** No security or lock behavior changed.
 
 ### New in 1.4.0 (security hardening)
@@ -223,10 +228,10 @@ If Android Studio asks about the JDK, choose **Gradle JDK > Embedded JDK (17)** 
 Built and tested in a Linux cloud workspace with JDK 17, Android SDK Platform 37.2, Build-Tools 37.0.0 and Gradle 9.9.4:
 
 - `./gradlew clean assembleDebug assembleRelease testDebugUnitTest` -> **BUILD SUCCESSFUL**.
-- Debug APK: `app/build/outputs/apk/debug/app-debug.apk`, 34,198,611 bytes (about 32.6 MiB), APK Signature Scheme v2. SHA-256: `50cb21390dee0dff5c8b4066c60e0c65338e667f750917f976ba5c3d06691cac`. Copy: `dist/Permuta-1.5.1-debug.apk`.
-- Release APK (R8 minified, resources shrunk): `app/build/outputs/apk/release/app-release.apk`, 2,698,884 bytes (about 2.6 MiB), APK Signature Scheme v2, signed with the local throwaway keystore. SHA-256: `eb472a892c15acf984abc4d5204b11607c4a8ace306cd6cf3308f81d203a3edd`. Copy: `releases/Permuta-1.5.1-release.apk`.
+- Debug APK: `app/build/outputs/apk/debug/app-debug.apk`, 33,989,310 bytes (about 32.4 MiB), APK Signature Scheme v2. SHA-256: `784d9aac40e88ff096ec1b59eec4c5653ec085123b08b20a2ae76f7ca48fec78`. Copy: `dist/Permuta-1.5.2-debug.apk`.
+- Release APK (R8 minified, resources shrunk): `app/build/outputs/apk/release/app-release.apk`, 2,518,120 bytes (about 2.4 MiB), APK Signature Scheme v2, signed with the local throwaway keystore. SHA-256: `eeae8dbfca48b485c86b7ab4602c1bfb8bffc3c92559754992b073525aca8dc6`. Copy: `dist/Permuta-1.5.2-release.apk`.
 - `./gradlew testDebugUnitTest` -> **25 tests passed**, 0 failed: 5 shuffle/charset/strength, 4 PBKDF2 hashing, 6 keypad layouts, 5 lockout policy/persistence/reboot/tiers, 5 verifier versioning/recovery/trivial-code rules.
-- Both APKs inspected with `aapt2`: package `io.github.illiadol.scramblelock`, versionCode 6, versionName 1.5.1, targetSdk 37, release not debuggable, `allowBackup=false`. Permissions: `HIDE_OVERLAY_WINDOWS`, `POST_NOTIFICATIONS`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` and the AndroidX private receiver permission. No network permission and no `SYSTEM_ALERT_WINDOW`.
+- Both APKs inspected with `aapt2`: package `io.github.illiadol.scramblelock`, versionCode 8, versionName 1.5.2, targetSdk 37, release not debuggable, `allowBackup=false`. Permissions: `HIDE_OVERLAY_WINDOWS`, `POST_NOTIFICATIONS`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` and the AndroidX private receiver permission. No network permission and no `SYSTEM_ALERT_WINDOW`.
 - Manifest components: `MainActivity` exported (launcher); `LockActivity` exported=false, excludeFromRecents=true; accessibility service exported with `BIND_ACCESSIBILITY_SERVICE`.
 - `apksigner verify` passes for both APKs (v2 scheme). `build/scramblelock-local-release.jks` was generated inside the project build folder by the `generateLocalReleaseKeystore` Gradle task.
 
@@ -347,8 +352,7 @@ app/src/main/java/io/github/illiadol/scramblelock/
     theme/                         Material 3 light/dark palettes and icons
 app/src/test/                      Unit tests for shuffle, layouts, lockout persistence/reboot, hashing and verifier versioning
 docs/screenshots/                  Preview-rendered PNG screenshots
-releases/                          Permuta-1.5.1-release.apk (signed release APK)
-dist/                              Local APK copies for 1.5.1 (debug and release)
+dist/                              Local APK copies for 1.5.2 (debug and release)
 ```
 
 ## License
