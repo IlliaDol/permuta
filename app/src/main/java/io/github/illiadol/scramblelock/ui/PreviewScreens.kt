@@ -172,11 +172,10 @@ fun SetupGuidePreview() {
 }
 
 private val previewApps = listOf(
-    LockableApp("com.google.android.gm", "Gmail", null, false),
-    LockableApp("com.google.android.apps.maps", "Maps", null, false),
-    LockableApp("com.example.banking", "Banking", null, false),
-    LockableApp("com.example.photos", "Photos", null, false),
-    LockableApp("com.android.settings", "Settings", null, true),
+    LockableApp("com.google.android.gm", "Gmail", null),
+    LockableApp("com.google.android.apps.maps", "Maps", null),
+    LockableApp("com.example.banking", "Banking", null),
+    LockableApp("com.example.photos", "Photos", null),
 )
 
 private fun previewLock(

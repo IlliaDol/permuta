@@ -24,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -69,7 +68,6 @@ fun AppsScreen(
     val repository = remember { AppRepository(context) }
     var apps by remember { mutableStateOf<List<LockableApp>?>(null) }
     var query by remember { mutableStateOf("") }
-    var showSettings by remember { mutableStateOf(false) }
     var pickerApp by remember { mutableStateOf<LockableApp?>(null) }
 
     LaunchedEffect(Unit) {
@@ -77,12 +75,7 @@ fun AppsScreen(
     }
 
     val lockNames = remember(locks) { locks.associate { it.id to it.name } }
-    val filtered = remember(apps, query, showSettings, assignments) {
-        val visible = apps.orEmpty().filter { app ->
-            showSettings || !app.isSettings || app.packageName in assignments
-        }
-        AppSearch.filter(visible, query)
-    }
+    val filtered = remember(apps, query) { AppSearch.filter(apps.orEmpty(), query) }
 
     fun toggle(app: LockableApp, shouldLock: Boolean) {
         val changed = if (shouldLock) {
@@ -120,31 +113,17 @@ fun AppsScreen(
                 onValueChange = { query = it },
             )
         }
-        item(key = "filter") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FilterChip(
-                    selected = showSettings,
-                    onClick = { showSettings = !showSettings },
-                    label = { Text("Show Settings app") },
-                    leadingIcon = if (showSettings) {
-                        { Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    } else {
-                        null
-                    },
+        item(key = "count") {
+            if (apps != null) {
+                Text(
+                    text = "${filtered.size} apps",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                 )
-                Spacer(Modifier.weight(1f))
-                if (apps != null) {
-                    Text(
-                        text = "${filtered.size} apps",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
         when {
@@ -314,30 +293,13 @@ private fun AppRow(
         AppIcon(app)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = app.label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (app.isSettings) {
-                    Spacer(Modifier.width(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Text(
-                            text = "Settings",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
-            }
+            Text(
+                text = app.label,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 text = app.packageName,
                 style = MaterialTheme.typography.bodySmall,

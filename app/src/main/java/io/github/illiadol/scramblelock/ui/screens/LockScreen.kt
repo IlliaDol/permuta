@@ -29,8 +29,8 @@ import io.github.illiadol.scramblelock.ui.components.CodeCheckPane
 import io.github.illiadol.scramblelock.ui.theme.AppIcons
 
 /**
- * Full-screen lock screen. It is hosted in the accessibility overlay window (and in the
- * unused LockActivity), so it uses the opaque app background and hides content from screenshots.
+ * Full-screen lock screen. It is hosted in the accessibility overlay window, so it uses the
+ * opaque app background and hides content from screenshots.
  */
 @Composable
 fun LockScreen(
@@ -46,8 +46,8 @@ fun LockScreen(
 ) {
     val hint = when (lock.keypadMode) {
         KeypadMode.MANUAL -> "Fixed keypad layout. The keys stay in the same places on every unlock."
-        KeypadMode.AUTO_EVERY_ATTEMPT, KeypadMode.AUTO_ON_OPEN ->
-            "Keys are shuffled when the lock opens and after each wrong code."
+        KeypadMode.AUTO_EVERY_ATTEMPT ->
+            "Keys are shuffled when the lock opens and after each wrong code. They stay in place while you type."
     }
 
     Surface(

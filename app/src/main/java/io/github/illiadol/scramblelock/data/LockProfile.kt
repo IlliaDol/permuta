@@ -10,16 +10,10 @@ enum class CharsetPreset(val title: String, val description: String) {
 }
 
 enum class KeypadMode(val title: String, val description: String) {
-    /** New key order when the lock opens and after every wrong code. */
+    /** New key order when the lock opens and after every wrong code. Keys do not move while typing. */
     AUTO_EVERY_ATTEMPT(
         "Automatic shuffle",
-        "New key order when the lock opens and after every wrong code.",
-    ),
-
-    /** New key order when the lock opens and after every wrong code. */
-    AUTO_ON_OPEN(
-        "Automatic shuffle",
-        "New key order when the lock opens and after every wrong code.",
+        "New key order when the lock opens and after every wrong code. Keys stay in place while you type.",
     ),
 
     /** Fixed order chosen by the user. The same layout is used on every unlock. */

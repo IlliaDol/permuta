@@ -211,8 +211,7 @@ private fun LockCard(
     onDelete: () -> Unit,
 ) {
     val modeLabel = when (lock.keypadMode) {
-        KeypadMode.AUTO_EVERY_ATTEMPT -> "Automatic shuffle · every attempt"
-        KeypadMode.AUTO_ON_OPEN -> "Automatic shuffle · when lock opens"
+        KeypadMode.AUTO_EVERY_ATTEMPT -> "Automatic shuffle · on open and after a wrong code"
         KeypadMode.MANUAL -> "Manual fixed layout"
     }
     val appSummary = if (assignedPackages.isEmpty()) {

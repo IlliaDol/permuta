@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.provider.Settings
 import androidx.core.graphics.drawable.toBitmap
 import java.util.Locale
 
@@ -12,13 +11,60 @@ data class LockableApp(
     val packageName: String,
     val label: String,
     val icon: Bitmap?,
-    val isSettings: Boolean,
 )
 
 /**
- * Lists launchable apps that are safe to lock. Launchers, the default dialer, System UI
- * and Permuta itself are always skipped. The Settings app is returned with
- * [LockableApp.isSettings] set so the UI can hide it by default.
+ * Settings, installers, stores and OEM security/app-management packages that the accessibility
+ * service watches with its label check. They cannot be assigned a normal app lock, so they are
+ * skipped in the app list.
+ */
+object TamperGuardPackages {
+    val all: Set<String> = setOf(
+        // AOSP and Google
+        "com.android.settings",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.android.vending",
+        "com.google.android.apps.security.securitycenter",
+        // Samsung
+        "com.samsung.android.lool",
+        "com.samsung.android.sm",
+        "com.samsung.android.sm_cn",
+        "com.samsung.android.sm.devicesecurity",
+        "com.samsung.android.packageinstaller",
+        "com.sec.android.app.samsungapps",
+        // Xiaomi / MIUI / HyperOS
+        "com.miui.securitycenter",
+        "com.miui.packageinstaller",
+        "com.miui.securityadd",
+        "com.xiaomi.market",
+        // OPPO / OnePlus / Realme (ColorOS and OxygenOS)
+        "com.coloros.safecenter",
+        "com.oplus.safecenter",
+        "com.oppo.safe",
+        "com.coloros.securityguard",
+        "com.heytap.market",
+        "com.oplus.appstore",
+        "com.oneplus.security",
+        "com.oneplus.appstore",
+        // Huawei / Honor
+        "com.huawei.systemmanager",
+        "com.huawei.packageinstaller",
+        "com.huawei.appmarket",
+        "com.hihonor.systemmanager",
+        "com.hihonor.packageinstaller",
+        "com.hihonor.appmarket",
+        // vivo / iQOO
+        "com.iqoo.secure",
+        "com.vivo.appstore",
+    )
+}
+
+/**
+ * Lists launchable apps that are safe to lock. Launchers, the default dialer, System UI,
+ * Permuta itself and the tamper-guard packages are always skipped.
  */
 class AppRepository(context: Context) {
     private val appContext = context.applicationContext
@@ -31,15 +77,13 @@ class AppRepository(context: Context) {
             "com.android.phone",
             "com.android.emergency",
         )
+        excluded += TamperGuardPackages.all
 
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         pm.queryIntentActivities(homeIntent, 0).forEach { excluded += it.activityInfo.packageName }
 
         pm.resolveActivity(Intent(Intent.ACTION_DIAL), PackageManager.MATCH_DEFAULT_ONLY)
             ?.activityInfo?.packageName?.let { excluded += it }
-
-        val settingsPackage = pm.resolveActivity(Intent(Settings.ACTION_SETTINGS), PackageManager.MATCH_DEFAULT_ONLY)
-            ?.activityInfo?.packageName ?: "com.android.settings"
 
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val seen = mutableSetOf<String>()
@@ -56,7 +100,6 @@ class AppRepository(context: Context) {
                     packageName = pkg,
                     label = label,
                     icon = icon,
-                    isSettings = pkg == settingsPackage || pkg == "com.android.settings",
                 )
             }
             .sortedWith(compareBy<LockableApp> { it.label.lowercase(Locale.ROOT) }.thenBy { it.packageName })

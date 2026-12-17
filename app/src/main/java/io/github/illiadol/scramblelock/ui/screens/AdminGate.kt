@@ -1,6 +1,9 @@
 package io.github.illiadol.scramblelock.ui.screens
 
+import android.os.SystemClock
 import android.util.Base64
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,10 +40,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -55,6 +62,7 @@ import io.github.illiadol.scramblelock.data.SettingsStore
 import io.github.illiadol.scramblelock.data.ThemeMode
 import io.github.illiadol.scramblelock.data.VaultStatus
 import io.github.illiadol.scramblelock.keypad.SymbolSets
+import io.github.illiadol.scramblelock.lock.LockState
 import io.github.illiadol.scramblelock.lock.LockoutTracker
 import io.github.illiadol.scramblelock.notifications.Notifications
 import io.github.illiadol.scramblelock.security.AuthSession
@@ -70,13 +78,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
 private const val OWNER_CODE_LENGTH = 6
+private const val RECOVERY_LOCKOUT_ID = "owner-recovery"
 private val OWNER_CHARSET = SymbolSets.DIGITS
+
+private fun formatWait(remainingMs: Long): String {
+    val totalSeconds = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+    return String.format(Locale.US, "%d:%02d", totalSeconds / 60L, totalSeconds % 60L)
+}
 
 /**
  * Root gate. Permuta creates an owner code on first run. Until [AuthSession] is valid,
@@ -132,6 +147,14 @@ fun ScrambleLockGate() {
                 onRetry = {
                     store.reload()
                     AuthSession.clear()
+                    LockState.lockAll()
+                    revision += 1
+                },
+                onErase = {
+                    store.eraseAll()
+                    LockoutTracker.eraseAll(appContext)
+                    AuthSession.clear()
+                    LockState.lockAll()
                     revision += 1
                 },
             )
@@ -171,6 +194,7 @@ fun ScrambleLockGate() {
 private fun VaultProblemScreen(
     status: VaultStatus,
     onRetry: () -> Unit,
+    onErase: () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -180,7 +204,9 @@ private fun VaultProblemScreen(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 480.dp),
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(
@@ -205,7 +231,9 @@ private fun VaultProblemScreen(
             Text(
                 text = if (status == VaultStatus.UNREADABLE) {
                     "Permuta could not decrypt your lock settings. Nothing was reset or overwritten. " +
-                        "Apps you protected stay blocked and go to the home screen."
+                        "Apps you protected stay blocked and go to the home screen. If the vault stays " +
+                        "unreadable, hold the button below to erase Permuta data, or use Safe Mode or " +
+                        "adb shell pm clear io.github.illiadol.scramblelock."
                 } else {
                     "Your lock settings cannot be decrypted while the phone screen is locked. " +
                         "Unlock the phone, then tap Retry."
@@ -218,7 +246,55 @@ private fun VaultProblemScreen(
             Button(onClick = onRetry, shape = RoundedCornerShape(14.dp)) {
                 Text("Retry")
             }
+            if (status == VaultStatus.UNREADABLE) {
+                Spacer(Modifier.height(20.dp))
+                HoldToEraseButton(onErase = onErase)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Hold the button for 3 seconds to erase all locks, codes and app assignments. " +
+                        "This is like clearing Permuta app data and cannot be undone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
+    }
+}
+
+private const val ERASE_HOLD_MS = 3_000L
+
+@Composable
+private fun HoldToEraseButton(
+    onErase: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var holding by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        holding = true
+                        val released = withTimeoutOrNull(ERASE_HOLD_MS) { tryAwaitRelease() }
+                        holding = false
+                        if (released == null) onErase()
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (holding) "Keep holding to erase…" else "Hold to erase Permuta data",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+        )
     }
 }
 
@@ -535,13 +611,28 @@ private fun RecoveryResetScreen(
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf(RecoveryStep.ENTER_RECOVERY) }
     var recoveryInput by remember { mutableStateOf("") }
+    var recoveryToken by remember { mutableStateOf<String?>(null) }
     var newFirst by remember { mutableStateOf<CharArray?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var newRecovery by remember { mutableStateOf<String?>(null) }
+    var lockoutUntil by remember { mutableLongStateOf(0L) }
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var resetKey by remember { mutableLongStateOf(0L) }
     var reshuffleKey by remember { mutableLongStateOf(0L) }
     var shakeKey by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(lockoutUntil) {
+        while (true) {
+            val remaining = lockoutUntil - SystemClock.elapsedRealtime()
+            if (remaining <= 0L) break
+            delay(minOf(remaining, 250L))
+            now = SystemClock.elapsedRealtime()
+        }
+        now = SystemClock.elapsedRealtime()
+    }
+    val remainingLockoutMs = (lockoutUntil - now).coerceAtLeast(0L)
+    val recoveryLockedOut = remainingLockoutMs > 0L
 
     fun resetEntry() {
         resetKey += 1
@@ -577,9 +668,14 @@ private fun RecoveryResetScreen(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(6.dp))
-            if (error != null) {
+            val statusText = if (recoveryLockedOut) {
+                "Too many wrong recovery codes · Try again in ${formatWait(remainingLockoutMs)}"
+            } else {
+                error
+            }
+            if (statusText != null) {
                 Text(
-                    text = error.orEmpty(),
+                    text = statusText,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.error,
@@ -606,7 +702,12 @@ private fun RecoveryResetScreen(
                         placeholder = { Text("XXXX-XXXX-XXXX-XXXX") },
                         singleLine = true,
                         enabled = !busy,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password,
+                        ),
                         shape = RoundedCornerShape(14.dp),
                     )
                     Spacer(Modifier.height(12.dp))
@@ -616,29 +717,40 @@ private fun RecoveryResetScreen(
                         Button(
                             onClick = {
                                 val chars = recoveryInput.toCharArray()
+                                recoveryInput = ""
                                 busy = true
+                                error = null
+                                lockoutUntil = LockoutTracker.beginAttempt(RECOVERY_LOCKOUT_ID).lockedUntil
+                                now = SystemClock.elapsedRealtime()
                                 scope.launch {
-                                    val ok = withContext(Dispatchers.Default) {
+                                    val token = withContext(Dispatchers.Default) {
                                         try {
                                             store.verifyRecovery(chars)
                                         } catch (_: Exception) {
-                                            false
+                                            null
                                         } finally {
                                             chars.fill('\u0000')
                                         }
                                     }
                                     busy = false
-                                    if (ok) {
-                                        recoveryInput = ""
+                                    if (token != null) {
+                                        LockoutTracker.recordSuccess(RECOVERY_LOCKOUT_ID)
+                                        recoveryToken = token
+                                        lockoutUntil = 0L
                                         error = null
                                         resetEntry()
                                         step = RecoveryStep.NEW_CODE
                                     } else {
-                                        error = "Wrong recovery code. Check the code and try again."
+                                        val state = LockoutTracker.state(RECOVERY_LOCKOUT_ID)
+                                        lockoutUntil = state.lockedUntil
+                                        now = SystemClock.elapsedRealtime()
+                                        if (state.lockedUntil <= SystemClock.elapsedRealtime()) {
+                                            error = "Wrong recovery code. Check the code and try again."
+                                        }
                                     }
                                 }
                             },
-                            enabled = RecoveryCode.isValidFormat(recoveryInput),
+                            enabled = RecoveryCode.isValidFormat(recoveryInput) && !recoveryLockedOut,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp),
@@ -647,7 +759,12 @@ private fun RecoveryResetScreen(
                             Text("Continue")
                         }
                         Spacer(Modifier.height(6.dp))
-                        TextButton(onClick = onCancel) {
+                        TextButton(
+                            onClick = {
+                                store.cancelRecoveryReset()
+                                onCancel()
+                            },
+                        ) {
                             Text("Back to owner code")
                         }
                     }
@@ -705,41 +822,47 @@ private fun RecoveryResetScreen(
                                         busy = true
                                         error = null
                                         val code = stored
+                                        val resetToken = recoveryToken
                                         scope.launch {
                                             val created = withContext(Dispatchers.Default) {
                                                 try {
-                                                    val salt = CodeHasher.newSalt()
-                                                    val hash = CodeHasher.hash(code, salt, CodeHasher.DEFAULT_ITERATIONS)
-                                                    val recovery = RecoveryCode.generate()
-                                                    val recoveryChars = recovery.toCharArray()
-                                                    val recoverySalt = CodeHasher.newSalt()
-                                                    val recoveryHash = CodeHasher.hash(
-                                                        recoveryChars,
-                                                        recoverySalt,
-                                                        CodeHasher.DEFAULT_ITERATIONS,
-                                                    )
-                                                    recoveryChars.fill('\u0000')
-                                                    val profile = LockProfile(
-                                                        id = admin.id,
-                                                        name = "Owner code",
-                                                        charset = OWNER_CHARSET,
-                                                        length = OWNER_CODE_LENGTH,
-                                                        preset = CharsetPreset.DIGITS,
-                                                        keypadMode = KeypadMode.AUTO_EVERY_ATTEMPT,
-                                                        layout = OWNER_CHARSET,
-                                                        salt = Base64.encodeToString(salt, Base64.NO_WRAP),
-                                                        hash = Base64.encodeToString(hash, Base64.NO_WRAP),
-                                                        iterations = CodeHasher.DEFAULT_ITERATIONS,
-                                                        kdfVersion = CodeHasher.KDF_VERSION_CURRENT,
-                                                        admin = true,
-                                                    )
-                                                    val ok = store.completeRecoveryReset(
-                                                        profile,
-                                                        recoverySalt,
-                                                        recoveryHash,
-                                                        CodeHasher.DEFAULT_ITERATIONS,
-                                                    )
-                                                    if (ok) recovery else null
+                                                    if (resetToken == null) {
+                                                        null
+                                                    } else {
+                                                        val salt = CodeHasher.newSalt()
+                                                        val hash = CodeHasher.hash(code, salt, CodeHasher.DEFAULT_ITERATIONS)
+                                                        val recovery = RecoveryCode.generate()
+                                                        val recoveryChars = recovery.toCharArray()
+                                                        val recoverySalt = CodeHasher.newSalt()
+                                                        val recoveryHash = CodeHasher.hash(
+                                                            recoveryChars,
+                                                            recoverySalt,
+                                                            CodeHasher.DEFAULT_ITERATIONS,
+                                                        )
+                                                        recoveryChars.fill('\u0000')
+                                                        val profile = LockProfile(
+                                                            id = admin.id,
+                                                            name = "Owner code",
+                                                            charset = OWNER_CHARSET,
+                                                            length = OWNER_CODE_LENGTH,
+                                                            preset = CharsetPreset.DIGITS,
+                                                            keypadMode = KeypadMode.AUTO_EVERY_ATTEMPT,
+                                                            layout = OWNER_CHARSET,
+                                                            salt = Base64.encodeToString(salt, Base64.NO_WRAP),
+                                                            hash = Base64.encodeToString(hash, Base64.NO_WRAP),
+                                                            iterations = CodeHasher.DEFAULT_ITERATIONS,
+                                                            kdfVersion = CodeHasher.KDF_VERSION_CURRENT,
+                                                            admin = true,
+                                                        )
+                                                        val ok = store.completeRecoveryReset(
+                                                            resetToken,
+                                                            profile,
+                                                            recoverySalt,
+                                                            recoveryHash,
+                                                            CodeHasher.DEFAULT_ITERATIONS,
+                                                        )
+                                                        if (ok) recovery else null
+                                                    }
                                                 } catch (_: Exception) {
                                                     null
                                                 } finally {
@@ -748,12 +871,14 @@ private fun RecoveryResetScreen(
                                             }
                                             busy = false
                                             if (created != null) {
+                                                recoveryToken = null
                                                 newRecovery = created
                                                 step = RecoveryStep.SHOW_NEW_RECOVERY
                                             } else {
-                                                error = "Could not save the new owner code. Try again."
+                                                recoveryToken = null
+                                                error = "Could not save the new owner code. Enter your recovery code again."
                                                 resetEntry()
-                                                step = RecoveryStep.NEW_CODE
+                                                step = RecoveryStep.ENTER_RECOVERY
                                             }
                                         }
                                     }

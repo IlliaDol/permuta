@@ -59,6 +59,9 @@ class LockOverlayHost(
 
     val isShowing: Boolean get() = composeView != null
 
+    /** Package this overlay is currently locking, or null when no overlay is shown. */
+    val targetPackage: String? get() = current?.targetPackage
+
     fun show(request: OverlayRequest): Boolean {
         val existing = current
         if (composeView != null && existing != null) {

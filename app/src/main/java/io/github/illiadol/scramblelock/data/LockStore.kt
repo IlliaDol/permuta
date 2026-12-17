@@ -8,6 +8,7 @@ import io.github.illiadol.scramblelock.keypad.SymbolSets
 import io.github.illiadol.scramblelock.notifications.Notifications
 import io.github.illiadol.scramblelock.security.AuthSession
 import io.github.illiadol.scramblelock.security.CodeHasher
+import io.github.illiadol.scramblelock.security.RecoveryCode
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -15,6 +16,8 @@ import java.util.UUID
 enum class VaultStatus { OK, UNREADABLE, RETRY_LATER }
 
 data class FailedAttempt(val lockId: String, val lockName: String, val timestamp: Long)
+
+private data class RecoveryCheck(val salt: ByteArray, val expected: ByteArray, val iterations: Int)
 
 /**
  * Single source of truth for lock profiles and app assignments.
@@ -35,6 +38,7 @@ class LockStore private constructor(context: Context) {
     private var recoverySalt: String? = null
     private var recoveryHash: String? = null
     private var recoveryIterations: Int = CodeHasher.DEFAULT_ITERATIONS
+    private var recoveryToken: String? = null
     private val failedAttempts = ArrayDeque<FailedAttempt>()
 
     @Volatile
@@ -208,6 +212,7 @@ class LockStore private constructor(context: Context) {
         if (failedAttempts.isEmpty()) return emptyList()
         val copy = failedAttempts.toList()
         failedAttempts.clear()
+        if (status == VaultStatus.OK) persist()
         return copy
     }
 
@@ -235,23 +240,37 @@ class LockStore private constructor(context: Context) {
         return true
     }
 
-    /** Checks a recovery code against the stored hash. Call off the main thread. */
-    @Synchronized
-    fun verifyRecovery(code: CharArray): Boolean {
-        ensureLoaded()
-        if (status != VaultStatus.OK) return false
-        val salt = recoverySalt?.let(::decode) ?: return false
-        val expected = recoveryHash?.let(::decode) ?: return false
-        if (code.size != recoveryHashLength()) return false
-        return CodeHasher.verify(code, salt, expected, recoveryIterations)
+    /**
+     * Checks a recovery code against the stored hash. Call off the main thread.
+     * The PBKDF2 work runs outside the store monitor. Returns a one-shot in-memory token on
+     * success, or null on failure. Only that token can be used with [completeRecoveryReset].
+     */
+    fun verifyRecovery(code: CharArray): String? {
+        val check = synchronized(this) {
+            ensureLoaded()
+            if (status != VaultStatus.OK) return null
+            val salt = recoverySalt?.let(::decode) ?: return null
+            val expected = recoveryHash?.let(::decode) ?: return null
+            RecoveryCheck(salt, expected, recoveryIterations)
+        }
+        if (code.size != RecoveryCode.LENGTH) return null
+        val correct = CodeHasher.verify(code, check.salt, check.expected, check.iterations)
+        if (!correct) return null
+        return synchronized(this) {
+            if (status != VaultStatus.OK) return null
+            val token = UUID.randomUUID().toString()
+            recoveryToken = token
+            token
+        }
     }
 
     /**
-     * Replaces the admin code and recovery code after [verifyRecovery] returned true.
-     * Callers must zero [recoveryCode] after this call.
+     * Replaces the admin code and recovery code. Requires the one-shot token returned by a
+     * successful [verifyRecovery]. Callers must zero code arrays after this call.
      */
     @Synchronized
     fun completeRecoveryReset(
+        token: String,
         newProfile: LockProfile,
         newRecoverySalt: ByteArray,
         newRecoveryHash: ByteArray,
@@ -259,6 +278,9 @@ class LockStore private constructor(context: Context) {
     ): Boolean {
         ensureLoaded()
         if (status != VaultStatus.OK) return false
+        val expectedToken = recoveryToken ?: return false
+        if (token != expectedToken) return false
+        recoveryToken = null
         val admin = locks.firstOrNull { it.admin } ?: return false
         val oldLocks = locks
         val oldSalt = recoverySalt
@@ -279,7 +301,30 @@ class LockStore private constructor(context: Context) {
         return true
     }
 
-    private fun recoveryHashLength(): Int = io.github.illiadol.scramblelock.security.RecoveryCode.LENGTH
+    /** Drops a recovery verification token when the user leaves the recovery flow. */
+    @Synchronized
+    fun cancelRecoveryReset() {
+        recoveryToken = null
+    }
+
+    /**
+     * Erases all Permuta data: vault, package mirror list, settings, failed attempts and the
+     * Keystore key. Used only by the hold-to-confirm action on the unreadable vault screen.
+     */
+    @Synchronized
+    fun eraseAll() {
+        prefs.edit().clear().commit()
+        runCatching { VaultCipher.deleteKey() }
+        locks = emptyList()
+        assignments = emptyMap()
+        failedAttempts.clear()
+        recoverySalt = null
+        recoveryHash = null
+        recoveryIterations = CodeHasher.DEFAULT_ITERATIONS
+        recoveryToken = null
+        status = VaultStatus.RETRY_LATER
+        load()
+    }
 
     private fun authorized(): Boolean = AuthSession.valid() || locks.none { it.admin }
 
@@ -287,6 +332,7 @@ class LockStore private constructor(context: Context) {
         synchronized(this) {
             failedAttempts.addLast(FailedAttempt(profile.id, profile.name, System.currentTimeMillis()))
             while (failedAttempts.size > MAX_FAILED_ATTEMPTS) failedAttempts.removeFirst()
+            if (status == VaultStatus.OK) persist()
         }
     }
 
@@ -360,6 +406,7 @@ class LockStore private constructor(context: Context) {
     private fun handleDecryptFailure() {
         locks = emptyList()
         assignments = emptyMap()
+        recoveryToken = null
         if (isKeyguardLocked()) {
             // The Keystore key may be unavailable while the phone is locked. Retry later.
             status = VaultStatus.RETRY_LATER
@@ -398,10 +445,8 @@ class LockStore private constructor(context: Context) {
         ) {
             val preset = CharsetPreset.entries.firstOrNull { it.name == prefs.getString(LEGACY_PRESET, null) }
                 ?: CharsetPreset.CUSTOM
-            val mode = when (prefs.getString(LEGACY_SHUFFLE_MODE, null)) {
-                "ON_OPEN" -> KeypadMode.AUTO_ON_OPEN
-                else -> KeypadMode.AUTO_EVERY_ATTEMPT
-            }
+            // The old "once per unlock" mode now behaves like the default automatic shuffle.
+            val mode = KeypadMode.AUTO_EVERY_ATTEMPT
             val id = UUID.randomUUID().toString()
             locks = listOf(
                 LockProfile(
@@ -439,27 +484,52 @@ class LockStore private constructor(context: Context) {
         }
     }
 
+    /**
+     * Parses the decrypted vault. Any damaged lock or assignment entry makes the whole vault
+     * unreadable (fail closed) instead of silently dropping it. Dropping the admin lock used to
+     * turn off the owner gate and the tamper guard.
+     */
     private fun parseVault(json: String): Boolean {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
+        val array = root.optJSONArray("locks") ?: return false
         val parsedLocks = mutableListOf<LockProfile>()
-        val array = root.optJSONArray("locks") ?: JSONArray()
         for (i in 0 until array.length()) {
-            val obj = array.optJSONObject(i) ?: continue
-            parseLock(obj)?.let { parsedLocks += it }
+            val obj = array.optJSONObject(i) ?: return false
+            val lock = parseLock(obj) ?: return false
+            parsedLocks += lock
         }
+        if (parsedLocks.map { it.id }.toSet().size != parsedLocks.size) return false
+        if (parsedLocks.count { it.admin } > 1) return false
         val ids = parsedLocks.filterNot { it.admin }.map { it.id }.toSet()
         val parsedAssignments = mutableMapOf<String, String>()
-        val assignObj = root.optJSONObject("assignments") ?: JSONObject()
+        val assignObj = root.optJSONObject("assignments") ?: return false
         for (pkg in assignObj.keys()) {
             val lockId = assignObj.optString(pkg, "")
-            if (lockId in ids) parsedAssignments[pkg] = lockId
+            if (pkg.isBlank() || lockId !in ids) return false
+            parsedAssignments[pkg] = lockId
+        }
+        val parsedFailed = mutableListOf<FailedAttempt>()
+        val failedArray = root.optJSONArray("failedAttempts")
+        if (failedArray != null) {
+            for (i in 0 until failedArray.length()) {
+                val obj = failedArray.optJSONObject(i) ?: continue
+                val lockId = obj.optString("lockId", "")
+                val lockName = obj.optString("lockName", "")
+                val timestamp = obj.optLong("timestamp", 0L)
+                if (lockId.isNotBlank() && timestamp > 0L) {
+                    parsedFailed += FailedAttempt(lockId, lockName, timestamp)
+                }
+            }
         }
         locks = parsedLocks
         assignments = parsedAssignments
+        failedAttempts.clear()
+        parsedFailed.takeLast(MAX_FAILED_ATTEMPTS).forEach { failedAttempts.addLast(it) }
         recoverySalt = root.optString("recoverySalt", "").takeIf { it.isNotBlank() }
         recoveryHash = root.optString("recoveryHash", "").takeIf { it.isNotBlank() }
         recoveryIterations = root.optInt("recoveryIterations", CodeHasher.DEFAULT_ITERATIONS).takeIf { it > 0 }
             ?: CodeHasher.DEFAULT_ITERATIONS
+        recoveryToken = null
         if (locks.none { it.admin }) {
             recoverySalt = null
             recoveryHash = null
@@ -482,6 +552,7 @@ class LockStore private constructor(context: Context) {
         val layout = if (KeypadLayouts.isValidLayout(rawLayout, charset)) rawLayout else charset
         val salt = obj.optString("salt", "").takeIf { it.isNotBlank() } ?: return null
         val hash = obj.optString("hash", "").takeIf { it.isNotBlank() } ?: return null
+        if (decode(salt) == null || decode(hash) == null) return null
         val iterations = obj.optInt("iterations", CodeHasher.ITERATIONS_LEGACY)
         if (iterations <= 0) return null
         val kdfVersion = obj.optInt("kdfVersion", CodeHasher.KDF_VERSION_LEGACY)
@@ -537,6 +608,17 @@ class LockStore private constructor(context: Context) {
             root.put("recoveryHash", hashValue)
             root.put("recoveryIterations", recoveryIterations)
         }
+        val failed = JSONArray()
+        failedAttempts.forEach { attempt ->
+            failed.put(
+                JSONObject().apply {
+                    put("lockId", attempt.lockId)
+                    put("lockName", attempt.lockName)
+                    put("timestamp", attempt.timestamp)
+                },
+            )
+        }
+        root.put("failedAttempts", failed)
         val encrypted = runCatching { VaultCipher.encrypt(root.toString()) }.getOrNull() ?: return false
         return prefs.edit()
             .putString(KEY_VAULT, encrypted)

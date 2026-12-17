@@ -4,6 +4,8 @@
     <!-- The lock screen is an Accessibility overlay window, so no "Display over other apps" permission is used. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Optional battery-exemption dialog. Permuta is sideload-only; this permission would need
+         a Play Store policy declaration, so it is not meant for Play distribution. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Lets the app list launchers and find the default dialer without QUERY_ALL_PACKAGES. -->
@@ -18,9 +20,6 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.DIAL" />
-        </intent>
-        <intent>
-            <action android:name="android.settings.SETTINGS" />
         </intent>
     </queries>
 
@@ -45,17 +44,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- Own task and recents-hidden, not exported. Kept for compatibility; the lock UI now
-             runs in an accessibility overlay window. -->
-        <activity
-            android:name=".lock.LockActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:label="@string/app_name"
-            android:launchMode="singleTask"
-            android:taskAffinity="io.github.illiadol.scramblelock.lock"
-            android:theme="@style/Theme.ScrambleLock.Lock" />
 
         <service
             android:name=".lock.AppLockAccessibilityService"

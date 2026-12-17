@@ -81,6 +81,7 @@ object Notifications {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setPriority(Notification.PRIORITY_HIGH)
             .setCategory(Notification.CATEGORY_STATUS)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pending)
         runCatching { manager.notify(id, builder.build()) }
