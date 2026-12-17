@@ -1,37 +1,35 @@
-import org.gradle.api.tasks.Exec
-import java.io.File
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
 
-// Local-only throwaway keystore for assembleRelease. It lives in the project's build folder
-// and is regenerated if missing. Do not use it to publish the app.
-val localReleaseKeystore = rootProject.layout.buildDirectory.file("scramblelock-local-release.jks")
-val localKeystorePassword = "scramblelock-local"
-
-val generateLocalReleaseKeystore = tasks.register<Exec>("generateLocalReleaseKeystore") {
-    val keystoreFile = localReleaseKeystore.get().asFile
-    onlyIf { !keystoreFile.exists() }
-    doFirst { keystoreFile.parentFile.mkdirs() }
-    executable = File(System.getProperty("java.home"), "bin/keytool").absolutePath
-    args(
-        "-genkeypair",
-        "-keystore", keystoreFile.absolutePath,
-        "-alias", "scramblelock-local",
-        "-keyalg", "RSA",
-        "-keysize", "2048",
-        "-validity", "10000",
-        "-storepass", localKeystorePassword,
-        "-keypass", localKeystorePassword,
-        "-dname", "CN=Permuta Local Release, O=Permuta, C=US",
-    )
-}
+// Release signing uses the permanent Permuta release keystore (PKCS12, alias "permuta").
+// The keystore and its passwords are not part of this repository. Set these environment
+// variables before you run assembleRelease:
+//   PERMUTA_RELEASE_STORE_FILE      absolute path to permuta-release.p12
+//   PERMUTA_RELEASE_STORE_PASSWORD  keystore password
+//   PERMUTA_RELEASE_KEY_PASSWORD    key password (defaults to the store password)
+//   PERMUTA_RELEASE_KEY_ALIAS       key alias (defaults to "permuta")
+val releaseStorePath = System.getenv("PERMUTA_RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }
+val releaseStorePassword = System.getenv("PERMUTA_RELEASE_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = System.getenv("PERMUTA_RELEASE_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "permuta"
+val releaseKeyPassword = System.getenv("PERMUTA_RELEASE_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: releaseStorePassword
+val releaseSigningReady = releaseStorePath != null && releaseStorePassword != null && releaseKeyPassword != null
 
 tasks.configureEach {
     if (name == "validateSigningRelease" || name == "packageRelease" || name == "assembleRelease") {
-        dependsOn(generateLocalReleaseKeystore)
+        doFirst {
+            if (!releaseSigningReady) {
+                throw GradleException(
+                    "Release signing is not configured. Set PERMUTA_RELEASE_STORE_FILE and " +
+                        "PERMUTA_RELEASE_STORE_PASSWORD (and PERMUTA_RELEASE_KEY_PASSWORD if different).",
+                )
+            }
+            val keystore = file(releaseStorePath!!)
+            if (!keystore.isFile) {
+                throw GradleException("Release keystore not found: ${keystore.absolutePath}")
+            }
+        }
     }
 }
 
@@ -48,16 +46,18 @@ android {
         applicationId = "io.github.illiadol.scramblelock"
         minSdk = 29
         targetSdk = 37
-        versionCode = 8
-        versionName = "1.5.2"
+        versionCode = 9
+        versionName = "1.5.3"
     }
 
     signingConfigs {
-        create("release") {
-            storeFile = localReleaseKeystore.get().asFile
-            storePassword = localKeystorePassword
-            keyAlias = "scramblelock-local"
-            keyPassword = localKeystorePassword
+        if (releaseSigningReady) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
@@ -70,7 +70,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

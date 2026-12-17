@@ -13,3 +13,6 @@
 *.aab
 *.jks
 *.keystore
+*.p12
+# Public release APKs are kept in releases/.
+!/releases/*.apk
