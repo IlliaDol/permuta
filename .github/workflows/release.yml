@@ -1,0 +1,123 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (for example v1.5.4). Leave empty to use v<versionName>.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK}" >> "$GITHUB_ENV"
+          SDKMGR="${SDK}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then
+            SDKMGR="$(command -v sdkmanager)"
+          fi
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" --install "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
+
+      - name: Resolve version and tag
+        id: release
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Could not read versionName from app/build.gradle.kts."
+            exit 1
+          fi
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${INPUT_TAG:-}" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="v${VERSION_NAME}"
+          fi
+          if [ "$TAG" != "v${VERSION_NAME}" ]; then
+            echo "::error::Tag ${TAG} does not match versionName ${VERSION_NAME} in app/build.gradle.kts (expected v${VERSION_NAME})."
+            exit 1
+          fi
+          echo "version=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk=Permuta-${VERSION_NAME}-release.apk" >> "$GITHUB_OUTPUT"
+          echo "Building ${TAG} as Permuta-${VERSION_NAME}-release.apk"
+
+      - name: Decode release keystore
+        env:
+          PERMUTA_KEYSTORE_BASE64: ${{ secrets.PERMUTA_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PERMUTA_KEYSTORE_BASE64}" ]; then
+            echo "::error::Missing repository secret PERMUTA_KEYSTORE_BASE64."
+            exit 1
+          fi
+          printf '%s' "${PERMUTA_KEYSTORE_BASE64}" | base64 --decode > "${RUNNER_TEMP}/permuta-release.p12"
+          chmod 600 "${RUNNER_TEMP}/permuta-release.p12"
+          test -s "${RUNNER_TEMP}/permuta-release.p12"
+
+      - name: Build signed release APK and run unit tests
+        env:
+          PERMUTA_RELEASE_STORE_FILE: ${{ runner.temp }}/permuta-release.p12
+          PERMUTA_RELEASE_STORE_PASSWORD: ${{ secrets.PERMUTA_RELEASE_STORE_PASSWORD }}
+          PERMUTA_RELEASE_KEY_PASSWORD: ${{ secrets.PERMUTA_RELEASE_KEY_PASSWORD }}
+          PERMUTA_RELEASE_KEY_ALIAS: permuta
+        run: ./gradlew --no-daemon assembleRelease testDebugUnitTest
+
+      - name: Verify and rename APK
+        env:
+          APK_NAME: ${{ steps.release.outputs.apk }}
+        run: |
+          set -euo pipefail
+          SRC="app/build/outputs/apk/release/app-release.apk"
+          test -f "$SRC"
+          cp "$SRC" "$APK_NAME"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$SDK/build-tools/37.0.0/apksigner" verify -v --print-certs "$APK_NAME"
+          "$SDK/build-tools/37.0.0/aapt2" dump badging "$APK_NAME" | grep -E "^package:|^application-label:"
+          ls -l "$APK_NAME"
+          sha256sum "$APK_NAME"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          APK_NAME: ${{ steps.release.outputs.apk }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_NAME" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$APK_NAME" --repo "$GITHUB_REPOSITORY" --target "${GITHUB_SHA}" --title "Permuta ${TAG#v}" --generate-notes
+          fi
+
+      - name: Remove decoded keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/permuta-release.p12"
