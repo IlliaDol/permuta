@@ -247,6 +247,23 @@ Built and tested in a Linux cloud workspace with JDK 17, Android SDK Platform 37
 
 **Not verified on a device:** the project was not installed or run on a real phone or emulator here. These need a real-device test: first-run owner code and recovery flow, owner gate timeout and screen-off clearing, the accessibility overlay lock screen and its back/cancel behavior, the tamper guard on Android Settings / installer / Play Store (including the 500 ms root retry), the fail-closed vault and degraded notifications, runtime `POST_NOTIFICATIONS`, service-off notification, reboot lockout penalty, overlay rendering on OEM skins, and release-build behavior after R8. The screenshots are preview renders, not device screenshots.
 
+### Releases with GitHub Actions
+
+The workflow at `.github/workflows/release.yml` builds, signs and publishes the release APK when you push a version tag that starts with `v` (for example `v1.5.4`). It also has a manual **Run workflow** button (`workflow_dispatch`); leave the tag input empty to use `v<versionName>`.
+
+1. The tag must match `versionName` in `app/build.gradle.kts`. For example, tag `v1.5.4` needs `versionName = "1.5.4"` and a `versionCode` higher than the last release.
+2. The workflow installs JDK 17, Android SDK Platform 37.2 and Build-Tools 37.0.0, then runs `./gradlew --no-daemon assembleRelease testDebugUnitTest`.
+3. It signs the APK with the permanent Permuta release keystore, verifies it with `apksigner`, and renames it to `Permuta-<version>-release.apk` (for example `Permuta-1.5.4-release.apk`).
+4. It creates the GitHub Release for the tag if it does not exist and uploads the APK as a release asset. The workflow does not commit the APK to the repository.
+
+Add these repository secrets in **Settings > Secrets and variables > Actions** before you push a tag:
+
+- `PERMUTA_KEYSTORE_BASE64`: base64 of the PKCS12 release keystore `permuta-release.p12`.
+- `PERMUTA_RELEASE_STORE_PASSWORD`: keystore password.
+- `PERMUTA_RELEASE_KEY_PASSWORD`: key password.
+
+The keystore is decoded to `$RUNNER_TEMP/permuta-release.p12` for the build and removed at the end of the run. The workflow uses the key alias `permuta` and the `contents: write` permission. After the release is published, check that the signer certificate SHA-256 is `49:0F:15:33:55:08:B4:16:85:C6:78:71:D4:7C:F1:F5:B6:95:31:0C:DF:F6:4D:91:C2:CC:5E:F8:CA:55:D0:8B`.
+
 ### Optional: re-render preview screenshots
 
 Add `debugImplementation(libs.androidx.compose.ui.tooling)` to `app/build.gradle.kts` temporarily, then with the Android CLI preview pack:
