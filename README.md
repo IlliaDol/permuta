@@ -1,7 +1,5 @@
 # Permuta
 
-<img src="docs/logo.png" alt="Permuta logo" width="160" />
-
 Permuta is a small, open-source Android app locker. You create one or more locks, assign apps to them, and Permuta asks for the right code when an app opens. The keypad can shuffle your code symbols automatically, or keep a fixed layout that you arrange by hand. The Permuta app itself is locked with an owner code.
 
 Permuta is inspired by GrapheneOS's permuted passcode entry. It brings scrambled, permutation-based code entry to Android so your unlock pattern cannot be observed or guessed. This is an original, clean-room implementation under the MIT License, not copied GrapheneOS code.
