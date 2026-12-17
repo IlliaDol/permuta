@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Permuta</string>
+    <string name="accessibility_service_label">Permuta app lock</string>
+    <string name="accessibility_service_summary">Sees which app is in front and shows the lock screen over apps you protect.</string>
+    <string name="accessibility_service_description">Permuta uses Accessibility to detect which app comes to the foreground, so it can show its lock screen over the apps you chose to protect. It does not read, save or send the content of your screen. Everything stays on this device.</string>
+</resources>
