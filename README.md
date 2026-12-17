@@ -25,13 +25,13 @@ Permuta does **not** request `INTERNET`, `SYSTEM_ALERT_WINDOW` ("Display over ot
 
 - **App name:** Permuta
 - **Package name:** `io.github.illiadol.scramblelock`
-- **Version:** 1.5.2 (versionCode 8)
+- **Version:** 1.5.3 (versionCode 9)
 - **License:** MIT (see [LICENSE](LICENSE))
 - **Min Android:** 8.0 (API 29) · **Target:** Android 17 (API 37) · **Compiled with:** SDK 37.2
 
 ## Screenshots
 
-These images are rendered from Compose previews (not from a physical phone). The lock screen, layout editor and search screens look the same in 1.5.2.
+These images are rendered from Compose previews (not from a physical phone). The lock screen, layout editor and search screens look the same in 1.5.3.
 
 | Lock screen, digits (dark) | Lock screen, letters + digits (dark) | Lock screen, manual layout (light) |
 | --- | --- | --- |
@@ -42,6 +42,11 @@ These images are rendered from Compose previews (not from a physical phone). The
 | ![Manual layout editor with tap-to-swap keys](docs/screenshots/layout-editor.png) | ![Lock editor with an app search field and filtered app list](docs/screenshots/lock-editor-search.png) |
 
 ## Features
+
+### New in 1.5.3
+
+- **First public release signed with the permanent Permuta release key.** The release APK is signed with the permanent release keystore (alias `permuta`, certificate `C=DE, O=IlliaDol, CN=Permuta Release`, SHA-256 fingerprint `49:0F:15:33:55:08:B4:16:85:C6:78:71:D4:7C:F1:F5:B6:95:31:0C:DF:F6:4D:91:C2:CC:5E:F8:CA:55:D0:8B`). The keystore and its passwords are not in this repository.
+- **Version 1.5.3 (versionCode 9).** The in-app footer shows 1.5.3.
 
 ### New in 1.5.2
 
@@ -210,7 +215,14 @@ export ANDROID_HOME=/path/to/android-sdk      # must contain platforms/android-3
 - Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
 - Release APK: `app/build/outputs/apk/release/app-release.apk`
 
-**Release signing:** the release build signs with a local throwaway keystore that Gradle generates at `build/scramblelock-local-release.jks` (project build folder) if it is missing. The password is in `app/build.gradle.kts` for local use only. Do **not** publish this key or use this APK for a store release; make your own private release key for distribution. No signing key was created or uploaded online.
+**Release signing:** the release build signs with the permanent Permuta release keystore (PKCS12, alias `permuta`, certificate `C=DE, O=IlliaDol, CN=Permuta Release`). The keystore file and its passwords are not in this repository. Set these environment variables before you run `assembleRelease`:
+
+- `PERMUTA_RELEASE_STORE_FILE`: path to `permuta-release.p12`.
+- `PERMUTA_RELEASE_STORE_PASSWORD`: keystore password.
+- `PERMUTA_RELEASE_KEY_PASSWORD`: key password (optional if it equals the store password).
+- `PERMUTA_RELEASE_KEY_ALIAS`: key alias (optional, default `permuta`).
+
+`assembleRelease` fails with a clear error if the keystore is not configured. Verify a release APK with `apksigner verify --print-certs`; the signer certificate SHA-256 fingerprint must be `49:0F:15:33:55:08:B4:16:85:C6:78:71:D4:7C:F1:F5:B6:95:31:0C:DF:F6:4D:91:C2:CC:5E:F8:CA:55:D0:8B`.
 
 ### Build in Android Studio on Windows
 
@@ -226,12 +238,12 @@ If Android Studio asks about the JDK, choose **Gradle JDK > Embedded JDK (17)** 
 Built and tested in a Linux cloud workspace with JDK 17, Android SDK Platform 37.2, Build-Tools 37.0.0 and Gradle 9.9.4:
 
 - `./gradlew clean assembleDebug assembleRelease testDebugUnitTest` -> **BUILD SUCCESSFUL**.
-- Debug APK: `app/build/outputs/apk/debug/app-debug.apk`, 33,989,310 bytes (about 32.4 MiB), APK Signature Scheme v2. SHA-256: `784d9aac40e88ff096ec1b59eec4c5653ec085123b08b20a2ae76f7ca48fec78`. Copy: `dist/Permuta-1.5.2-debug.apk`.
-- Release APK (R8 minified, resources shrunk): `app/build/outputs/apk/release/app-release.apk`, 2,518,120 bytes (about 2.4 MiB), APK Signature Scheme v2, signed with the local throwaway keystore. SHA-256: `eeae8dbfca48b485c86b7ab4602c1bfb8bffc3c92559754992b073525aca8dc6`. Copy: `dist/Permuta-1.5.2-release.apk`.
+- Debug APK: `app/build/outputs/apk/debug/app-debug.apk`, 33,989,310 bytes (about 32.4 MiB), APK Signature Scheme v2. SHA-256: `ccde9b0e69729a4ac15b7853535f7b9f2c637a7aa4df478bcd1b344efdb5beb2`. Copy: `dist/Permuta-1.5.3-debug.apk`.
+- Release APK (R8 minified, resources shrunk): `app/build/outputs/apk/release/app-release.apk`, 2,518,120 bytes (about 2.4 MiB), APK Signature Scheme v2, signed with the permanent Permuta release keystore (alias `permuta`, certificate `CN=Permuta Release`). SHA-256: `757e8d9d7a573a672812dd225a1efc21e80eef774d6ba945ed0dcfdc549e8110`. Copy: `releases/Permuta-1.5.3-release.apk` (also `dist/Permuta-1.5.3-release.apk`).
 - `./gradlew testDebugUnitTest` -> **25 tests passed**, 0 failed: 5 shuffle/charset/strength, 4 PBKDF2 hashing, 6 keypad layouts, 5 lockout policy/persistence/reboot/tiers, 5 verifier versioning/recovery/trivial-code rules.
-- Both APKs inspected with `aapt2`: package `io.github.illiadol.scramblelock`, versionCode 8, versionName 1.5.2, targetSdk 37, release not debuggable, `allowBackup=false`. Permissions: `HIDE_OVERLAY_WINDOWS`, `POST_NOTIFICATIONS`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` and the AndroidX private receiver permission. No network permission and no `SYSTEM_ALERT_WINDOW`.
+- Both APKs inspected with `aapt2`: package `io.github.illiadol.scramblelock`, versionCode 9, versionName 1.5.3, targetSdk 37, release not debuggable, `allowBackup=false`. Permissions: `HIDE_OVERLAY_WINDOWS`, `POST_NOTIFICATIONS`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` and the AndroidX private receiver permission. No network permission and no `SYSTEM_ALERT_WINDOW`.
 - Manifest components: `MainActivity` exported (launcher); `LockActivity` exported=false, excludeFromRecents=true; accessibility service exported with `BIND_ACCESSIBILITY_SERVICE`.
-- `apksigner verify` passes for both APKs (v2 scheme). `build/scramblelock-local-release.jks` was generated inside the project build folder by the `generateLocalReleaseKeystore` Gradle task.
+- `apksigner verify` passes for both APKs (v2 scheme). The release signer certificate SHA-256 fingerprint is `49:0F:15:33:55:08:B4:16:85:C6:78:71:D4:7C:F1:F5:B6:95:31:0C:DF:F6:4D:91:C2:CC:5E:F8:CA:55:D0:8B` (RSA 4096-bit) and matches the keystore certificate from `keytool -list -v`.
 
 **Not verified on a device:** the project was not installed or run on a real phone or emulator here. These need a real-device test: first-run owner code and recovery flow, owner gate timeout and screen-off clearing, the accessibility overlay lock screen and its back/cancel behavior, the tamper guard on Android Settings / installer / Play Store (including the 500 ms root retry), the fail-closed vault and degraded notifications, runtime `POST_NOTIFICATIONS`, service-off notification, reboot lockout penalty, overlay rendering on OEM skins, and release-build behavior after R8. The screenshots are preview renders, not device screenshots.
 
@@ -272,7 +284,7 @@ If Accessibility is on in Settings but the service is not connected, the Accessi
 
 ## Install and set up on the phone
 
-1. Copy the debug or release APK to the phone and install it. You may need to allow installation from unknown sources and confirm Android's "unsafe app blocked" prompt for a sideloaded build. For the release APK, use only a build you signed yourself; the included local key is a throwaway test key.
+1. Copy the debug or release APK to the phone and install it. You may need to allow installation from unknown sources and confirm Android's "unsafe app blocked" prompt for a sideloaded build. For the release APK, use the signed APK in `releases/` or a build you signed yourself with the permanent Permuta release key.
 2. Open **Permuta**. First run asks you to create a **6-digit owner code** and shows a **16-character recovery code once**. Write the recovery code down. After you confirm, you enter the app.
 3. Choose apps to lock on the **Apps** tab and turn on their switches. On the **Locks** tab create more locks if you want different codes or keypads. New codes must be 6 to 12 symbols and must not be simple patterns like `000000`, `123456` or `121212`.
 4. Open the **Setup** tab. The **How to set up** card shows the five steps above for Accessibility. Tap **Open Accessibility settings**, find **Permuta app lock**, turn on **Use Permuta app lock** and accept the Android warning with **Allow**. Come back to Permuta; the card updates to "Service is on". If the setting is greyed out, do step 2 of the setup guide and allow restricted settings first. The first time you enable the service, the tamper guard may ask for your owner code on the Settings page.
@@ -350,7 +362,8 @@ app/src/main/java/io/github/illiadol/scramblelock/
     theme/                         Material 3 light/dark palettes and icons
 app/src/test/                      Unit tests for shuffle, layouts, lockout persistence/reboot, hashing and verifier versioning
 docs/screenshots/                  Preview-rendered PNG screenshots
-dist/                              Local APK copies for 1.5.2 (debug and release)
+dist/                              Local APK copies for 1.5.3 (debug and release)
+releases/                          Signed public release APKs (for example Permuta-1.5.3-release.apk)
 ```
 
 ## License
