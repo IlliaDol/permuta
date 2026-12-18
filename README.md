@@ -58,6 +58,17 @@ These images are rendered from Compose previews (not from a physical phone). The
 
 ## Features
 
+### Unreleased (anti-video & security hardening)
+
+- **Shuffle every key (new default).** New locks and owner codes now use `AUTO_EVERY_KEY`, which performs a fresh, independent `SecureRandom` shuffle after every single tap. This eliminates repeated-digit and thumb-trajectory correlation against obscured-screen video inference attacks. **Shuffle per attempt** (`AUTO_EVERY_ATTEMPT`) remains selectable for faster daily typing on larger keypads, and **Manual fixed layout** (`MANUAL`) stays available with a warning that fixed layouts are vulnerable to video attacks even when the screen is hidden.
+- **Anti-tracking spatial jitter.** In non-manual modes, the keypad shifts slightly within safe spare space using `SecureRandom` to resist camera-calibrated coordinate tracking and glass smudges.
+- **Side-channel suppression.** Tap ripples (`indication = null`) are disabled on non-manual key tiles, and sound effects and haptic feedback are disabled on both the app window and the lock overlay.
+- **Recovery lockout bypass fixed.** `RecoveryResetScreen` now loads the persisted lockout deadline from `LockoutTracker` on entry and refuses to run PBKDF2 `verifyRecovery` while locked out.
+- **Constant-time recovery token check.** `LockStore.completeRecoveryReset` compares the one-shot recovery token using `MessageDigest.isEqual`.
+- **Stronger trivial-code policy.** `CodePolicy.isTrivial` also rejects step-±2 and modular wrap-around runs (`024680`, `135791`, `890123`), consecutive pair repeats (`112233`), and 6+ symbol codes with only 2 distinct symbols (`111211`).
+- **Usability improvements.** Added a one-tap **Clear** button beside **Delete** when more than one symbol is entered, and synced the owner gate theme immediately when theme mode changes.
+- **Code cleanup.** Stripped comments across Kotlin sources, `AndroidManifest.xml`, `accessibility_service_config.xml`, `app/build.gradle.kts`, and `app/proguard-rules.pro`.
+
 ### New in 1.5.5 (security review fixes)
 
 - **Foreign window events no longer drop a lock.** Assistants and Circle to Search, Bixby and edge panels, permission and Play services dialogs, and split-screen divider changes can send window events while the locked app is still in front. The service now checks the real top application window before it removes a lock. It drops the overlay and evaluates the new app only when a different app is really in front. If the front window cannot be read, the lock stays.
@@ -128,8 +139,9 @@ These images are rendered from Compose previews (not from a physical phone). The
 
 ### Keypad modes
 
-- **Automatic shuffle** (default): a new random key order when the lock opens and after each wrong code. The keys do not change order while you type.
-- **Manual fixed layout**: arrange the keys once. The same layout is used on every unlock.
+- **Shuffle every key** (default): a new random key order after every tap. Strongest defense against video and thumb-tracking attacks.
+- **Shuffle per attempt**: a new random key order when the lock opens and after each wrong code. Keys stay in place while you type.
+- **Manual fixed layout**: arrange the keys once. The same layout is used on every unlock. Vulnerable to video attacks even when the screen is hidden.
 
 ### Codes and symbols
 
