@@ -411,7 +411,7 @@ fun SetupScreen(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "Permuta 1.5.5 · Open source under the MIT License",
+                    text = "Permuta 1.5.6 · Open source under the MIT License",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

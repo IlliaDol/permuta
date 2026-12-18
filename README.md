@@ -40,7 +40,7 @@ Permuta does **not** request `INTERNET`, `SYSTEM_ALERT_WINDOW` ("Display over ot
 
 - **App name:** Permuta
 - **Package name:** `io.github.illiadol.scramblelock`
-- **Version:** 1.5.5 (versionCode 11)
+- **Version:** 1.5.6 (versionCode 12)
 - **License:** MIT (see [LICENSE](LICENSE)) · third-party notices in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - **Min Android:** 10 (API 29) · **Target:** Android 17 (API 37) · **Compiled with:** SDK 37.2
 
@@ -58,16 +58,17 @@ These images are rendered from Compose previews (not from a physical phone). The
 
 ## Features
 
-### Unreleased (anti-video & security hardening)
+### New in 1.5.6 (anti-video & security hardening)
 
-- **Shuffle every key (new default).** New locks and owner codes now use `AUTO_EVERY_KEY`, which performs a fresh, independent `SecureRandom` shuffle after every single tap. This eliminates repeated-digit and thumb-trajectory correlation against obscured-screen video inference attacks. **Shuffle per attempt** (`AUTO_EVERY_ATTEMPT`) remains selectable for faster daily typing on larger keypads, and **Manual fixed layout** (`MANUAL`) stays available with a warning that fixed layouts are vulnerable to video attacks even when the screen is hidden.
-- **Anti-tracking spatial jitter.** In non-manual modes, the keypad shifts slightly within safe spare space using `SecureRandom` to resist camera-calibrated coordinate tracking and glass smudges.
+- **Shuffle every key (new default).** New locks and owner codes now use `AUTO_EVERY_KEY`, which performs a fresh, independent `SecureRandom` shuffle after every single tap. This eliminates repeated-digit and thumb-trajectory coordinate correlation against obscured-screen video inference attacks. **Shuffle per attempt** (`AUTO_EVERY_ATTEMPT`) remains selectable for faster daily typing on larger keypads (note: keys stay fixed during one entry, so repeated digits in a single code still land on the same spot), and **Manual fixed layout** (`MANUAL`) stays available with a warning that fixed layouts are vulnerable to video attacks even when the screen is hidden.
+- **Anti-tracking spatial jitter.** In non-manual modes, the keypad shifts slightly within safe spare space using `SecureRandom` when tiles are comfortable (40 dp or larger).
 - **Side-channel suppression.** Tap ripples (`indication = null`) are disabled on non-manual key tiles, and sound effects and haptic feedback are disabled on both the app window and the lock overlay.
 - **Recovery lockout bypass fixed.** `RecoveryResetScreen` now loads the persisted lockout deadline from `LockoutTracker` on entry and refuses to run PBKDF2 `verifyRecovery` while locked out.
 - **Constant-time recovery token check.** `LockStore.completeRecoveryReset` compares the one-shot recovery token using `MessageDigest.isEqual`.
 - **Stronger trivial-code policy.** `CodePolicy.isTrivial` also rejects step-±2 and modular wrap-around runs (`024680`, `135791`, `890123`), consecutive pair repeats (`112233`), and 6+ symbol codes with only 2 distinct symbols (`111211`).
-- **Usability improvements.** Added a one-tap **Clear** button beside **Delete** when more than one symbol is entered, and synced the owner gate theme immediately when theme mode changes.
+- **Usability improvements.** Added a one-tap **Clear** button beside **Delete** when more than one symbol is entered, and synced the owner gate theme when returning to the gate after a theme mode change.
 - **Code cleanup.** Stripped comments across Kotlin sources, `AndroidManifest.xml`, `accessibility_service_config.xml`, `app/build.gradle.kts`, and `app/proguard-rules.pro`.
+- **Version 1.5.6 (versionCode 12).** The in-app footer shows 1.5.6.
 
 ### New in 1.5.5 (security review fixes)
 
@@ -140,7 +141,7 @@ These images are rendered from Compose previews (not from a physical phone). The
 ### Keypad modes
 
 - **Shuffle every key** (default): a new random key order after every tap. Strongest defense against video and thumb-tracking attacks.
-- **Shuffle per attempt**: a new random key order when the lock opens and after each wrong code. Keys stay in place while you type.
+- **Shuffle per attempt**: a new random key order when the lock opens and after each wrong code. Keys stay in place while you type, so repeated digits in a single entry still hit the same spot.
 - **Manual fixed layout**: arrange the keys once. The same layout is used on every unlock. Vulnerable to video attacks even when the screen is hidden.
 
 ### Codes and symbols
