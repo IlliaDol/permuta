@@ -30,10 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.illiadol.scramblelock.ui.theme.AppIcons
 
-/**
- * Step-by-step guide for turning on Accessibility. The lock screen is an accessibility overlay,
- * so "Display over other apps" is no longer needed. It starts open when Accessibility is off.
- */
 @Composable
 fun SetupGuideCard(
     initiallyExpanded: Boolean,

@@ -94,10 +94,6 @@ private fun formatWait(remainingMs: Long): String {
     return String.format(Locale.US, "%d:%02d", totalSeconds / 60L, totalSeconds % 60L)
 }
 
-/**
- * Root gate. Permuta creates an owner code on first run. Until [AuthSession] is valid,
- * the app shows the scrambled code keypad and hides all lock data and editors.
- */
 @Composable
 fun ScrambleLockGate() {
     val context = LocalContext.current
@@ -108,7 +104,7 @@ fun ScrambleLockGate() {
 
     var revision by remember { mutableIntStateOf(0) }
     var failedLog by remember { mutableStateOf<List<FailedAttempt>>(emptyList()) }
-    var themeMode by remember { mutableStateOf(settings.themeMode) }
+    val themeMode = remember(revision) { settings.themeMode }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -129,8 +125,6 @@ fun ScrambleLockGate() {
 
     val status = remember(revision) { store.vaultStatus() }
     LaunchedEffect(status, revision) {
-        // A retryable vault decrypt failure retries a few times with a short delay. Refresh
-        // the waiting screen when it finishes while the app is in front.
         if (status == VaultStatus.RETRY_LATER &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         ) {
@@ -190,7 +184,6 @@ fun ScrambleLockGate() {
         }
 
         else -> {
-            // Sliding owner session: any touch in the app extends the valid session.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -407,7 +400,7 @@ private fun OnboardingScreen(
                         ScrambledCodeInput(
                             charset = OWNER_CHARSET,
                             codeLength = OWNER_CODE_LENGTH,
-                            keypadMode = KeypadMode.AUTO_EVERY_ATTEMPT,
+                            keypadMode = KeypadMode.AUTO_EVERY_KEY,
                             layout = OWNER_CHARSET,
                             resetKey = resetKey,
                             reshuffleKey = reshuffleKey,
@@ -460,7 +453,7 @@ private fun OnboardingScreen(
                                                         charset = OWNER_CHARSET,
                                                         length = OWNER_CODE_LENGTH,
                                                         preset = CharsetPreset.DIGITS,
-                                                        keypadMode = KeypadMode.AUTO_EVERY_ATTEMPT,
+                                                        keypadMode = KeypadMode.AUTO_EVERY_KEY,
                                                         layout = OWNER_CHARSET,
                                                         salt = Base64.encodeToString(salt, Base64.NO_WRAP),
                                                         hash = Base64.encodeToString(hash, Base64.NO_WRAP),
@@ -468,8 +461,6 @@ private fun OnboardingScreen(
                                                         kdfVersion = CodeHasher.KDF_VERSION_CURRENT,
                                                         admin = true,
                                                     )
-                                                    // Keep the admin lock in memory only. It is saved
-                                                    // after the owner confirms the recovery code.
                                                     PendingAdminSetup(
                                                         profile = profile,
                                                         recoverySalt = recoverySalt,
@@ -688,7 +679,7 @@ private fun RecoveryResetScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var pendingReset by remember { mutableStateOf<PendingRecoveryReset?>(null) }
-    var lockoutUntil by remember { mutableLongStateOf(0L) }
+    var lockoutUntil by remember { mutableLongStateOf(LockoutTracker.state(RECOVERY_LOCKOUT_ID).lockedUntil) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var resetKey by remember { mutableLongStateOf(0L) }
     var reshuffleKey by remember { mutableLongStateOf(0L) }
@@ -792,6 +783,14 @@ private fun RecoveryResetScreen(
                     } else {
                         Button(
                             onClick = {
+                                val remaining = LockoutTracker.remainingMs(RECOVERY_LOCKOUT_ID)
+                                if (remaining > 0L) {
+                                    val state = LockoutTracker.state(RECOVERY_LOCKOUT_ID)
+                                    lockoutUntil = state.lockedUntil
+                                    now = SystemClock.elapsedRealtime()
+                                    recoveryInput = ""
+                                    return@Button
+                                }
                                 val chars = recoveryInput.toCharArray()
                                 recoveryInput = ""
                                 busy = true
@@ -865,7 +864,7 @@ private fun RecoveryResetScreen(
                         ScrambledCodeInput(
                             charset = OWNER_CHARSET,
                             codeLength = OWNER_CODE_LENGTH,
-                            keypadMode = KeypadMode.AUTO_EVERY_ATTEMPT,
+                            keypadMode = KeypadMode.AUTO_EVERY_KEY,
                             layout = OWNER_CHARSET,
                             resetKey = resetKey,
                             reshuffleKey = reshuffleKey,
@@ -922,7 +921,7 @@ private fun RecoveryResetScreen(
                                                             charset = OWNER_CHARSET,
                                                             length = OWNER_CODE_LENGTH,
                                                             preset = CharsetPreset.DIGITS,
-                                                            keypadMode = KeypadMode.AUTO_EVERY_ATTEMPT,
+                                                            keypadMode = KeypadMode.AUTO_EVERY_KEY,
                                                             layout = OWNER_CHARSET,
                                                             salt = Base64.encodeToString(salt, Base64.NO_WRAP),
                                                             hash = Base64.encodeToString(hash, Base64.NO_WRAP),
@@ -930,8 +929,6 @@ private fun RecoveryResetScreen(
                                                             kdfVersion = CodeHasher.KDF_VERSION_CURRENT,
                                                             admin = true,
                                                         )
-                                                        // Keep the reset in memory only. It is saved
-                                                        // after the owner confirms the new recovery code.
                                                         PendingRecoveryReset(
                                                             token = resetToken,
                                                             profile = profile,

@@ -17,8 +17,6 @@ class OverlayPolicyTest {
 
     @Test
     fun foreignWindowEventWhileTargetStaysInFrontKeepsOverlay() {
-        // Examples: Assistant / Circle to Search, Bixby, edge panel, permission dialog,
-        // split-screen divider. The event package differs, but the real front app is target.
         val events = listOf(
             "com.google.android.googlequicksearchbox",
             "com.samsung.android.bixby.agent",

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,20 +46,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.illiadol.scramblelock.data.KeypadMode
 import io.github.illiadol.scramblelock.keypad.KeypadLayouts
 import io.github.illiadol.scramblelock.keypad.Scramble
 import io.github.illiadol.scramblelock.ui.theme.AppIcons
+import java.security.SecureRandom
+import kotlin.math.roundToInt
 
-/**
- * Code dots, a keypad and a Delete key.
- *
- * The typed symbols are kept in a CharArray and zeroed after each try. In automatic modes,
- * changing [reshuffleKey] turns the keypad into a new random order that differs from the
- * previous order. In [KeypadMode.MANUAL], the keypad always uses [layout].
- */
 @Composable
 fun ScrambledCodeInput(
     charset: String,
@@ -76,20 +74,33 @@ fun ScrambledCodeInput(
         onDispose { buffer.fill('\u0000') }
     }
     var filled by remember(resetKey) { mutableIntStateOf(0) }
+    val jitterRandom = remember { SecureRandom() }
+    var keyTapCount by remember(reshuffleKey) { mutableIntStateOf(0) }
 
     val lastAutoOrder = remember { arrayOfNulls<String>(1) }
     var symbols by remember(reshuffleKey, charset, keypadMode, layout) {
         mutableStateOf(
-            when {
-                keypadMode == KeypadMode.MANUAL ->
+            when (keypadMode) {
+                KeypadMode.MANUAL ->
                     if (KeypadLayouts.isValidLayout(layout, charset)) layout.toList() else charset.toList()
-                else -> {
+                KeypadMode.AUTO_EVERY_KEY -> {
+                    val order = Scramble.shuffled(charset)
+                    lastAutoOrder[0] = order.joinToString("")
+                    order
+                }
+                KeypadMode.AUTO_EVERY_ATTEMPT -> {
                     val order = Scramble.shuffledDifferent(charset, lastAutoOrder[0])
                     lastAutoOrder[0] = order.joinToString("")
                     order
                 }
             },
         )
+    }
+    val jitterX = remember(reshuffleKey, keyTapCount, keypadMode) {
+        if (keypadMode == KeypadMode.MANUAL) 0f else (jitterRandom.nextFloat() * 2f - 1f)
+    }
+    val jitterY = remember(reshuffleKey, keyTapCount, keypadMode) {
+        if (keypadMode == KeypadMode.MANUAL) 0f else (jitterRandom.nextFloat() * 2f - 1f)
     }
     val shake = remember { Animatable(0f) }
     val shakeDistance = with(LocalDensity.current) { 14.dp.toPx() }
@@ -116,6 +127,9 @@ fun ScrambledCodeInput(
         ScrambleKeypad(
             symbols = symbols,
             enabled = enabled,
+            disableRipple = keypadMode != KeypadMode.MANUAL,
+            jitterX = jitterX,
+            jitterY = jitterY,
             onKey = { symbol ->
                 if (enabled && filled < codeLength) {
                     buffer[filled] = symbol
@@ -124,6 +138,9 @@ fun ScrambledCodeInput(
                         val candidate = buffer.copyOf()
                         buffer.fill('\u0000')
                         onComplete(candidate)
+                    } else if (keypadMode == KeypadMode.AUTO_EVERY_KEY) {
+                        symbols = Scramble.shuffled(charset)
+                        keyTapCount += 1
                     }
                 }
             },
@@ -132,18 +149,36 @@ fun ScrambledCodeInput(
                 .weight(1f),
         )
         Spacer(Modifier.height(4.dp))
-        TextButton(
-            onClick = {
-                if (enabled && filled > 0) {
-                    filled -= 1
-                    buffer[filled] = '\u0000'
-                }
-            },
-            enabled = enabled && filled > 0,
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(AppIcons.Backspace, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Delete")
+            TextButton(
+                onClick = {
+                    if (enabled && filled > 0) {
+                        filled -= 1
+                        buffer[filled] = '\u0000'
+                    }
+                },
+                enabled = enabled && filled > 0,
+            ) {
+                Icon(AppIcons.Backspace, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Delete")
+            }
+            if (filled > 1) {
+                TextButton(
+                    onClick = {
+                        if (enabled && filled > 0) {
+                            buffer.fill('\u0000')
+                            filled = 0
+                        }
+                    },
+                    enabled = enabled,
+                ) {
+                    Text("Clear")
+                }
+            }
         }
     }
 }
@@ -182,19 +217,33 @@ fun ScrambleKeypad(
     onKey: (Char) -> Unit,
     modifier: Modifier = Modifier,
     selectedSymbol: Char? = null,
+    disableRipple: Boolean = false,
+    jitterX: Float = 0f,
+    jitterY: Float = 0f,
 ) {
     if (symbols.isEmpty()) return
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
+        val density = LocalDensity.current
         val columns = Scramble.columnsFor(symbols.size)
         val rows = (symbols.size + columns - 1) / columns
         val gap = 8.dp
-        val widthTile = ((maxWidth - gap * (columns - 1)) / columns).coerceAtMost(76.dp)
-        val heightTile = ((maxHeight - gap * (rows - 1)) / rows).coerceAtMost(76.dp)
+        val maxJitter = 18.dp
+        val usableWidth = (maxWidth - if (jitterX != 0f) maxJitter * 2 else 0.dp).coerceAtLeast(120.dp)
+        val usableHeight = (maxHeight - if (jitterY != 0f) maxJitter * 2 else 0.dp).coerceAtLeast(120.dp)
+        val widthTile = ((usableWidth - gap * (columns - 1)) / columns).coerceAtMost(76.dp)
+        val heightTile = ((usableHeight - gap * (rows - 1)) / rows).coerceAtMost(76.dp)
         val comfortable = minOf(widthTile, heightTile) >= 40.dp
         val tile = if (comfortable) minOf(widthTile, heightTile) else minOf(widthTile, 48.dp)
+
+        val gridWidth = tile * columns + gap * (columns - 1)
+        val gridHeight = tile * rows + gap * (rows - 1)
+        val spareX = ((maxWidth - gridWidth) / 2f).coerceIn(0.dp, maxJitter)
+        val spareY = ((maxHeight - gridHeight) / 2f).coerceIn(0.dp, maxJitter)
+        val offsetX = if (comfortable) with(density) { (spareX * jitterX).toPx().roundToInt() } else 0
+        val offsetY = if (comfortable) with(density) { (spareY * jitterY).toPx().roundToInt() } else 0
 
         val grid: @Composable () -> Unit = {
             KeyGrid(
@@ -204,14 +253,15 @@ fun ScrambleKeypad(
                 gap = gap,
                 enabled = enabled,
                 selectedSymbol = selectedSymbol,
+                disableRipple = disableRipple,
                 onKey = onKey,
+                modifier = Modifier.offset { IntOffset(offsetX, offsetY) },
             )
         }
 
         if (comfortable) {
             grid()
         } else {
-            // Very small screens: keep the keys usable and let the keypad scroll.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -232,9 +282,12 @@ private fun KeyGrid(
     gap: Dp,
     enabled: Boolean,
     selectedSymbol: Char?,
+    disableRipple: Boolean,
     onKey: (Char) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
+        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(gap),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -249,6 +302,7 @@ private fun KeyGrid(
                         tile = tile,
                         enabled = enabled,
                         highlighted = symbol == selectedSymbol,
+                        disableRipple = disableRipple,
                         onClick = { onKey(symbol) },
                     )
                 }
@@ -266,6 +320,7 @@ private fun KeyTile(
     tile: Dp,
     enabled: Boolean,
     highlighted: Boolean,
+    disableRipple: Boolean,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -289,6 +344,17 @@ private fun KeyTile(
     } else {
         MaterialTheme.colorScheme.onSurface
     }
+    val clickModifier = if (disableRipple) {
+        Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+        )
+    } else {
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    }
     Box(
         modifier = Modifier
             .size(tile)
@@ -296,7 +362,7 @@ private fun KeyTile(
             .clip(shape)
             .background(background)
             .border(if (highlighted) 2.dp else 1.dp, borderColor, shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .then(clickModifier),
         contentAlignment = Alignment.Center,
     ) {
         Text(

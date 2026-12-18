@@ -13,6 +13,7 @@ import io.github.illiadol.scramblelock.security.CodeHasher
 import io.github.illiadol.scramblelock.security.RecoveryCode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.UUID
 
 enum class VaultStatus { OK, UNREADABLE, RETRY_LATER }
@@ -21,17 +22,6 @@ data class FailedAttempt(val lockId: String, val lockName: String, val timestamp
 
 private data class RecoveryCheck(val salt: ByteArray, val expected: ByteArray, val iterations: Int)
 
-/**
- * Single source of truth for lock profiles and app assignments.
- *
- * The whole vault (locks and assignments) is saved as one encrypted JSON value in private
- * SharedPreferences. The vault is fail-closed: if decryption fails after the phone is unlocked,
- * the store enters [VaultStatus.UNREADABLE], refuses all writes and keeps a small plaintext list
- * of protected package names so those apps still go to the home screen.
- *
- * Owner code: an admin LockProfile protects the app UI. Changes to locks need
- * [AuthSession.valid], except on first run and when assigning a new, unassigned app.
- */
 class LockStore private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -63,7 +53,6 @@ class LockStore private constructor(context: Context) {
     @Synchronized
     fun isUnreadable(): Boolean = vaultStatus() == VaultStatus.UNREADABLE
 
-    /** Non-admin locks shown in the app. */
     @Synchronized
     fun locks(): List<LockProfile> {
         ensureLoaded()
@@ -85,7 +74,6 @@ class LockStore private constructor(context: Context) {
         return assignments.toMap()
     }
 
-    /** All lock ids including the admin lock. */
     @Synchronized
     fun lock(lockId: String): LockProfile? {
         ensureLoaded()
@@ -101,10 +89,6 @@ class LockStore private constructor(context: Context) {
         return locks.firstOrNull { it.id == lockId && !it.admin }
     }
 
-    /**
-     * Plaintext package names to block when the vault cannot be read. Package names are not
-     * secret; the encrypted vault holds the codes and all other data.
-     */
     @Synchronized
     fun protectedPackages(): Set<String> {
         ensureLoaded()
@@ -112,10 +96,6 @@ class LockStore private constructor(context: Context) {
         return prefs.getStringSet(KEY_PROTECTED_PACKAGES, emptySet()).orEmpty().toSet()
     }
 
-    /**
-     * Adds or replaces [profile]. Apps in [assignedPackages] move to this lock; apps that were
-     * in this lock but are not in the set become unlocked.
-     */
     @Synchronized
     fun saveLock(profile: LockProfile, assignedPackages: Set<String>): Boolean {
         ensureLoaded()
@@ -163,10 +143,6 @@ class LockStore private constructor(context: Context) {
         return true
     }
 
-    /**
-     * Assigns or removes an app lock. New unassigned apps can be added without an owner
-     * session; removing or moving an already assigned app needs [AuthSession.valid].
-     */
     @Synchronized
     fun assign(packageName: String, lockId: String?): Boolean {
         ensureLoaded()
@@ -192,7 +168,6 @@ class LockStore private constructor(context: Context) {
         return true
     }
 
-    /** Checks [code] against the lock's PBKDF2 hash. Call this off the main thread. */
     fun verify(lockId: String, code: CharArray): Boolean {
         val profile = synchronized(this) {
             ensureLoaded()
@@ -222,7 +197,6 @@ class LockStore private constructor(context: Context) {
         return copy
     }
 
-    /** Creates the admin (owner code) lock on first run. Returns false if one already exists. */
     @Synchronized
     fun createAdminLock(
         profile: LockProfile,
@@ -246,11 +220,6 @@ class LockStore private constructor(context: Context) {
         return true
     }
 
-    /**
-     * Checks a recovery code against the stored hash. Call off the main thread.
-     * The PBKDF2 work runs outside the store monitor. Returns a one-shot in-memory token on
-     * success, or null on failure. Only that token can be used with [completeRecoveryReset].
-     */
     fun verifyRecovery(code: CharArray): String? {
         val check = synchronized(this) {
             ensureLoaded()
@@ -270,10 +239,6 @@ class LockStore private constructor(context: Context) {
         }
     }
 
-    /**
-     * Replaces the admin code and recovery code. Requires the one-shot token returned by a
-     * successful [verifyRecovery]. Callers must zero code arrays after this call.
-     */
     @Synchronized
     fun completeRecoveryReset(
         token: String,
@@ -285,7 +250,9 @@ class LockStore private constructor(context: Context) {
         ensureLoaded()
         if (status != VaultStatus.OK) return false
         val expectedToken = recoveryToken ?: return false
-        if (token != expectedToken) return false
+        if (!MessageDigest.isEqual(token.toByteArray(Charsets.UTF_8), expectedToken.toByteArray(Charsets.UTF_8))) {
+            return false
+        }
         recoveryToken = null
         val admin = locks.firstOrNull { it.admin } ?: return false
         val oldLocks = locks
@@ -307,16 +274,11 @@ class LockStore private constructor(context: Context) {
         return true
     }
 
-    /** Drops a recovery verification token when the user leaves the recovery flow. */
     @Synchronized
     fun cancelRecoveryReset() {
         recoveryToken = null
     }
 
-    /**
-     * Erases all Permuta data: vault, package mirror list, settings, failed attempts and the
-     * Keystore key. Used only by the hold-to-confirm action on the unreadable vault screen.
-     */
     @Synchronized
     fun eraseAll() {
         clearDecryptRetries()
@@ -406,7 +368,6 @@ class LockStore private constructor(context: Context) {
         }
     }
 
-    /** Retries loading after a failure. Never overwrites an unreadable vault. */
     @Synchronized
     fun reload(): VaultStatus {
         if (status != VaultStatus.OK) {
@@ -416,7 +377,6 @@ class LockStore private constructor(context: Context) {
         return status
     }
 
-    /** Runs one delayed retry after a retryable decrypt failure, without resetting the count. */
     @Synchronized
     private fun retryLoad() {
         if (status != VaultStatus.RETRY_LATER) return
@@ -424,17 +384,11 @@ class LockStore private constructor(context: Context) {
         load()
     }
 
-    /**
-     * Retryable Keystore failures get a few short retries before the vault is declared
-     * unreadable. Permanent failures (missing key, bad tag, unrecoverable key, damaged JSON)
-     * fail closed immediately. While the keyguard is locked, every failure is retry later.
-     */
     private fun handleDecryptFailure(kind: DecryptFailureKind) {
         locks = emptyList()
         assignments = emptyMap()
         recoveryToken = null
         if (isKeyguardLocked()) {
-            // The Keystore key may be unavailable while the phone is locked. Retry later.
             decryptFailures = 0
             nextDecryptAttemptAt = 0L
             mainHandler.removeCallbacks(loadRetry)
@@ -469,7 +423,6 @@ class LockStore private constructor(context: Context) {
         mainHandler.removeCallbacks(loadRetry)
     }
 
-    /** One-time migration of a legacy "plain:" vault into the encrypted format. */
     private fun migratePlain(stored: String) {
         val json = VaultCipher.decryptLegacyPlain(stored)
         if (json == null || !parseVault(json)) {
@@ -478,7 +431,6 @@ class LockStore private constructor(context: Context) {
         }
         status = VaultStatus.OK
         if (!persist()) {
-            // Keep the old value in place and try again later. Never overwrite it.
             status = VaultStatus.RETRY_LATER
         }
     }
@@ -498,7 +450,6 @@ class LockStore private constructor(context: Context) {
         ) {
             val preset = CharsetPreset.entries.firstOrNull { it.name == prefs.getString(LEGACY_PRESET, null) }
                 ?: CharsetPreset.CUSTOM
-            // The old "once per unlock" mode now behaves like the default automatic shuffle.
             val mode = KeypadMode.AUTO_EVERY_ATTEMPT
             val id = UUID.randomUUID().toString()
             locks = listOf(
@@ -537,10 +488,6 @@ class LockStore private constructor(context: Context) {
         }
     }
 
-    /**
-     * Applies the strictly parsed vault. Any damaged lock or assignment entry makes the whole
-     * vault unreadable (fail closed) instead of silently dropping it.
-     */
     private fun parseVault(json: String): Boolean {
         val parsed = VaultParser.parse(json) ?: return false
         locks = parsed.locks
@@ -554,7 +501,6 @@ class LockStore private constructor(context: Context) {
         return true
     }
 
-    /** Encrypts and commits. Refuses to write while the vault is not readable. */
     private fun persist(): Boolean {
         if (status != VaultStatus.OK) return false
         val root = JSONObject()

@@ -76,10 +76,6 @@ enum class LockWizardMode { CREATE, EDIT, DELETE }
 
 private enum class LockStep { VERIFY, DETAILS, KEYPAD, LAYOUT, ENTER_CODE, CONFIRM_CODE }
 
-/**
- * Creates a lock, edits a lock (after checking its current code), or deletes a lock
- * (after checking its current code).
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LockWizard(
@@ -123,7 +119,7 @@ fun LockWizard(
             },
         )
     }
-    var keypadMode by remember { mutableStateOf(existing?.keypadMode ?: KeypadMode.AUTO_EVERY_ATTEMPT) }
+    var keypadMode by remember { mutableStateOf(existing?.keypadMode ?: KeypadMode.AUTO_EVERY_KEY) }
     var layout by remember {
         mutableStateOf(
             if (existing != null && KeypadLayouts.isValidLayout(existing.layout, existing.charset)) {

@@ -21,17 +21,6 @@ import io.github.illiadol.scramblelock.data.VaultStatus
 import io.github.illiadol.scramblelock.notifications.Notifications
 import io.github.illiadol.scramblelock.security.AuthSession
 
-/**
- * Watches which app comes to the foreground and shows the lock screen for protected apps.
- *
- * The lock screen is an accessibility overlay window. This service also:
- * - ties each overlay to the app that opened it and unlocks only when that app is still in front,
- * - guards Settings, installers, stores and OEM security screens when they show Permuta's label,
- *   also on throttled window content changes while a guarded package is in front,
- * - sends protected apps HOME and reports a problem when the vault is unreadable or the overlay
- *   cannot be shown (fail closed),
- * - posts a high-priority alert when the service is turned off.
- */
 class AppLockAccessibilityService : AccessibilityService() {
     private val lockStore by lazy { LockStore.get(this) }
     private val handler = Handler(Looper.getMainLooper())
@@ -87,7 +76,6 @@ class AppLockAccessibilityService : AccessibilityService() {
             ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             receiverRegistered = true
         }
-        // Immediately lock the app that is in front when the service connects.
         val pkg = foregroundAppPackage()
         if (pkg != null) handleForegroundPackage(pkg)
         scheduleRelockCheck()
@@ -108,9 +96,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         if (activeOverlay != null) {
             val target = activeOverlay.targetPackage ?: return
             if (pkg == target) return
-            // Foreign window events do not prove that the locked app left the front.
-            // Assistants, edge panels, permission dialogs and split-screen changes can emit
-            // events while the target is still the top app. Check the real front app first.
             val actual = foregroundAppPackage()?.takeUnless { isTransient(it) }
             when (val action = decideOverlayEvent(target, pkg, packageName, actual)) {
                 OverlayAction.Keep -> return
@@ -123,7 +108,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         } else if (pkg == packageName) {
             val actual = foregroundAppPackage()
             if (actual != null && actual != packageName) {
-                // A late event from our own overlay window. Evaluate the real app in front.
                 handleForegroundPackage(actual)
                 return
             }
@@ -137,17 +121,13 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         val vault = lockStore.vaultStatus()
         if (vault != VaultStatus.OK) {
-            // No unlock or tamper session can survive while the vault cannot be read.
             LockState.lockAll()
             if (pkg in lockStore.protectedPackages()) {
-                // Fail closed: protected apps go home while the vault cannot be read.
                 failClosed(unreadable = vault == VaultStatus.UNREADABLE)
                 return
             }
             if (pkg in TamperGuardPackages.all) {
                 if (vault == VaultStatus.UNREADABLE) {
-                    // Let Settings and installers open, but still block pages that show
-                    // Permuta's label. The owner can use Hold to erase Permuta data.
                     scheduleTamperCheck(pkg, 0)
                 } else {
                     failClosed(unreadable = false)
@@ -167,7 +147,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         showLockScreen(pkg, lock.id, OverlayMode.APP, null)
     }
 
-    /** Throttled content-change checks keep the tamper guard alive while a guarded app is in front. */
     private fun handleWindowContentChanged(pkg: String) {
         if (pkg !in TamperGuardPackages.all) return
         if (pkg != foregroundPackage) return
@@ -179,10 +158,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         checkTamperWindow(pkg, 0)
     }
 
-    /**
-     * Settings, installers, stores and OEM security screens: lock only when the window shows
-     * Permuta's own label (App info, force stop, uninstall, Accessibility page, uninstall dialog).
-     */
     private fun scheduleTamperCheck(pkg: String, attempt: Int) {
         handler.removeCallbacksAndMessages(tamperToken)
         val delay = if (attempt == 0) 0L else TAMPER_RETRY_MS
@@ -216,15 +191,12 @@ class AppLockAccessibilityService : AccessibilityService() {
         if (windowMentionsSelfFrom(root)) {
             if (LockState.tamperUnlockedPackage == pkg) return
             if (vault != VaultStatus.OK || admin == null) {
-                // No admin code can be checked while the vault is not readable. Send home.
                 failClosed(unreadable = vault == VaultStatus.UNREADABLE)
                 return
             }
             showLockScreen(pkg, admin.id, OverlayMode.ADMIN_TAMPER, TAMPER_NOTE)
             return
         }
-        // The window exists but Permuta's label is not rendered yet. Keep checking during the
-        // first second so a slow-loading App info or Accessibility page cannot slip through.
         if (attempt < MAX_TAMPER_LABEL_RETRIES) scheduleTamperCheck(pkg, attempt + 1)
     }
 
@@ -236,10 +208,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         return false
     }
 
-    /**
-     * After screen on or user present, lock the real foreground app again. Slow ROMs can report
-     * a null or transient window for a moment after unlock, so retry for up to 3 seconds.
-     */
     private fun relockIfProtectedForeground() {
         if (isKeyguardLocked()) {
             retryRelockCheck()
@@ -250,7 +218,6 @@ class AppLockAccessibilityService : AccessibilityService() {
             if (relockRetriesLeft > 0) {
                 retryRelockCheck()
             } else {
-                // The screen is unlocked but the front app cannot be read: fail closed.
                 failClosed()
             }
             return
@@ -281,7 +248,6 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         val shown = host.show(OverlayRequest(targetPackage, lock, mode, note))
         if (!shown) {
-            // Fail closed: never leave the protected app usable without its lock.
             LockState.lockScreenVisible = false
             failClosed(degraded = true)
             return
@@ -295,11 +261,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         verifyOverlayTarget(request, 0)
     }
 
-    /**
-     * Confirms the app that is really in front after the overlay is hidden. Unlocks only if it
-     * is still the overlay's target. When the window state is not updated yet (null or our own
-     * package), retries briefly before it fails closed.
-     */
     private fun verifyOverlayTarget(request: OverlayRequest, attempt: Int) {
         val front = foregroundAppPackage()
         if (front == request.targetPackage) {
@@ -317,12 +278,10 @@ class AppLockAccessibilityService : AccessibilityService() {
             )
             return
         }
-        // Another app is in front (or it cannot be read). Do not unlock it.
         LockState.lockAll()
         if (front != null && front != packageName) {
             handleForegroundPackage(front)
         } else {
-            // Fail closed: put the lock back so nothing behind the overlay is usable.
             val lock = lockStore.lock(request.lock.id) ?: return
             foregroundPackage = request.targetPackage
             LockState.onForegroundChanged(request.targetPackage)
@@ -366,11 +325,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         overlay?.hide()
     }
 
-    /**
-     * Sends the phone home with GLOBAL_ACTION_HOME first. ROMs with background-activity-start
-     * limits can silently block a HOME intent, so the overlay is hidden only after the real
-     * front app changes. If HOME does not work, a shown lock overlay stays in place (fail closed).
-     */
     private fun goHomeThenHideOverlay(targetPackage: String?, attempt: Int = 0) {
         if (attempt == 0 || attempt % HOME_ACTION_RETRY_EVERY == 0) {
             val performed = runCatching {
@@ -414,7 +368,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         relockCheck.run()
     }
 
-    /** Topmost application (non-overlay) window package, including Permuta itself. */
     private fun foregroundAppPackage(): String? {
         val fromWindows = runCatching {
             windows.orEmpty().asSequence()

@@ -22,9 +22,6 @@ import androidx.compose.ui.unit.dp
 import io.github.illiadol.scramblelock.keypad.Scramble
 import kotlin.math.roundToInt
 
-/**
- * Friendly, non-blocking hint about code length and symbol set size.
- */
 @Composable
 fun StrengthHint(
     charsetSize: Int,

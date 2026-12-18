@@ -31,13 +31,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-/**
- * Code dots, keypad, wrong-code feedback and the persistent lockout countdown.
- *
- * The attempt is counted and saved synchronously BEFORE [onVerify] checks the code. When the
- * code is wrong, the counter stays until a correct unlock. When [onWrong] is set (tamper guard),
- * it runs after a wrong attempt.
- */
 @Composable
 fun CodeCheckPane(
     lockId: String,
@@ -92,7 +85,6 @@ fun CodeCheckPane(
             return
         }
         verifying = true
-        // Write-ahead lockout: count and commit this attempt before checking the code.
         val counted = LockoutTracker.beginAttempt(lockId)
         attempts = counted.attempts
         lockoutUntil = counted.lockedUntil

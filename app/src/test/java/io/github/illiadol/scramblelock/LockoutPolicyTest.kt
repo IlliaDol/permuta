@@ -65,22 +65,18 @@ class LockoutPolicyTest {
         val fifth = engine.beginAttempt("lock")
         assertEquals(5, fifth.attempts)
         assertEquals(31_000L, fifth.lockedUntil)
-        // The write happened during beginAttempt, before any verify call.
         assertEquals(5, storage.read("lock")?.attempts)
         assertEquals(31_000L, storage.read("lock")?.lockedUntil)
 
-        // While locked out, a new attempt is refused and not counted.
         val refused = engine.beginAttempt("lock")
         assertEquals(5, refused.attempts)
         assertEquals(31_000L, refused.lockedUntil)
 
-        // A new engine instance (app restart) sees the same saved lockout.
         val restarted = LockoutEngine(storage, { clock.now }, { 7 })
         assertEquals(5, restarted.attempts("lock"))
         assertTrue(restarted.isLockedOut("lock"))
         assertEquals(30_000L, restarted.remainingMs("lock"))
 
-        // Counter is not reset by time passing; only a successful unlock clears it.
         clock.now = 100_000L
         assertFalse(restarted.isLockedOut("lock"))
         assertEquals(5, restarted.attempts("lock"))
@@ -97,7 +93,6 @@ class LockoutPolicyTest {
         val engine = LockoutEngine(storage, { clock.now }, { boot })
 
         repeat(7) { index ->
-            // Wait out each lockout window between tries, as a user must.
             clock.now = 100_000L + index * 200_000L
             engine.beginAttempt("lock")
         }
@@ -106,7 +101,6 @@ class LockoutPolicyTest {
         assertEquals(lastAttemptAt + 60_000L, storage.read("lock")?.lockedUntil)
         assertEquals(3, storage.read("lock")?.bootCount)
 
-        // Reboot: elapsedRealtime starts near zero again and BOOT_COUNT changed.
         boot = 4
         clock.now = 500L
         val afterReboot = engine.state("lock")
@@ -114,7 +108,6 @@ class LockoutPolicyTest {
         assertEquals(60_500L, afterReboot.lockedUntil)
         assertEquals(4, storage.read("lock")?.bootCount)
 
-        // Only one penalty was applied; reading again does not extend it.
         clock.now = 1_500L
         assertEquals(60_500L, engine.state("lock").lockedUntil)
         assertEquals(59_000L, engine.remainingMs("lock"))
@@ -157,7 +150,6 @@ class LockoutPolicyTest {
     fun clockGoingBackAppliesRebootPenaltyEvenWithoutBootCount() {
         val storage = FakeStorage()
         val clock = Clock(1_000L)
-        // Boot count unreadable: always 0.
         val engine = LockoutEngine(storage, { clock.now }, { 0 })
         repeat(5) { index ->
             clock.now = 1_000L + (index + 1) * 10_000L
@@ -167,13 +159,11 @@ class LockoutPolicyTest {
         assertEquals(5, storage.read("lock")?.attempts)
         assertEquals(atFifth + 30_000L, storage.read("lock")?.lockedUntil)
 
-        // Reboot: elapsedRealtime restarts near zero; BOOT_COUNT still reads as 0.
         clock.now = 100L
         val state = engine.state("lock")
         assertEquals(5, state.attempts)
         assertEquals(30_100L, state.lockedUntil)
         assertEquals(30_000L, engine.remainingMs("lock"))
-        // A second read does not extend the penalty again.
         clock.now = 1_100L
         assertEquals(30_100L, engine.state("lock").lockedUntil)
         assertEquals(29_000L, engine.remainingMs("lock"))
@@ -183,7 +173,6 @@ class LockoutPolicyTest {
     fun remainingTimeIsCappedAndLegacyRecordWithoutWriteTimeIsRepaired() {
         val storage = FakeStorage()
         val clock = Clock(100_000L)
-        // Old record from a previous version: no write time, same boot count, deadline far away.
         storage.records["lock"] = LockoutRecord(attempts = 5, lockedUntil = 500_000L, bootCount = 0, writtenAt = 0L)
         val engine = LockoutEngine(storage, { clock.now }, { 0 })
         assertEquals(30_000L, engine.remainingMs("lock"))

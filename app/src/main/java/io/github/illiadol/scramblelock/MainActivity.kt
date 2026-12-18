@@ -35,7 +35,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // Block screenshots and screen recording of every app screen.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(false)
@@ -44,6 +43,8 @@ class MainActivity : ComponentActivity() {
             runCatching { window.setHideOverlayWindows(true) }
         }
         window.decorView.filterTouchesWhenObscured = true
+        window.decorView.isSoundEffectsEnabled = false
+        window.decorView.isHapticFeedbackEnabled = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             @Suppress("NewApi")
             window.decorView.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)

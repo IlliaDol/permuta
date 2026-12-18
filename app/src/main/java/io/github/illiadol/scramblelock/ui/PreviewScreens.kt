@@ -29,9 +29,6 @@ import io.github.illiadol.scramblelock.ui.screens.LockScreen
 import io.github.illiadol.scramblelock.ui.screens.SetupGuideCard
 import io.github.illiadol.scramblelock.ui.theme.ScrambleLockTheme
 
-/**
- * Previews used to render README screenshots with `android preview render`.
- */
 @Preview(name = "Lock - digits", widthDp = 390, heightDp = 844, showBackground = true)
 @Composable
 fun LockScreenDigitsPreview() {

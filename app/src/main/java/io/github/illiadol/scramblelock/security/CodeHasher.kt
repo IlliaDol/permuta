@@ -5,11 +5,6 @@ import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-/**
- * Slow, salted code hashing (PBKDF2-HMAC-SHA256). Only the hash and salt are saved, never the
- * code. New locks use 600,000 iterations; older locks keep their stored parameters until the
- * next successful unlock, when [needsUpgrade] asks for a re-hash.
- */
 object CodeHasher {
     const val ITERATIONS_LEGACY = 210_000
     const val ITERATIONS_CURRENT = 600_000

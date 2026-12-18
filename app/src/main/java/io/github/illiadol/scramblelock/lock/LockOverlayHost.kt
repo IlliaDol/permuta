@@ -40,12 +40,6 @@ data class OverlayRequest(
     val note: String? = null,
 )
 
-/**
- * Shows the lock screen in an accessibility overlay window (TYPE_ACCESSIBILITY_OVERLAY).
- * It needs no "Display over other apps" permission, sits above other app overlays, uses an
- * opaque format and blocks screenshots with FLAG_SECURE. Compose runs on a small manual
- * LifecycleOwner / SavedStateRegistryOwner / ViewModelStoreOwner.
- */
 class LockOverlayHost(
     private val service: AccessibilityService,
     private val onVerify: (lockId: String, code: CharArray) -> Boolean,
@@ -59,7 +53,6 @@ class LockOverlayHost(
 
     val isShowing: Boolean get() = composeView != null
 
-    /** Package this overlay is currently locking, or null when no overlay is shown. */
     val targetPackage: String? get() = current?.targetPackage
 
     fun show(request: OverlayRequest): Boolean {
@@ -81,6 +74,8 @@ class LockOverlayHost(
         view.isFocusable = true
         view.isFocusableInTouchMode = true
         view.filterTouchesWhenObscured = true
+        view.isSoundEffectsEnabled = false
+        view.isHapticFeedbackEnabled = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             @Suppress("NewApi")
             view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)

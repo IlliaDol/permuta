@@ -27,10 +27,6 @@ import androidx.compose.ui.unit.dp
 import io.github.illiadol.scramblelock.keypad.KeypadLayouts
 import io.github.illiadol.scramblelock.ui.theme.AppIcons
 
-/**
- * Interactive fixed-layout editor. Tap one key, then another key, to swap them.
- * The keypad is the live preview.
- */
 @Composable
 fun ManualLayoutEditor(
     charset: String,

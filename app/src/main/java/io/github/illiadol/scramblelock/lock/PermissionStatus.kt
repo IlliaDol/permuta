@@ -24,7 +24,6 @@ object PermissionStatus {
             return true
         }
 
-        // Fallback for the short time before AccessibilityManager refreshes its cache.
         val stored = Settings.Secure.getString(
             context.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
@@ -45,11 +44,6 @@ object PermissionStatus {
         return powerManager.isIgnoringBatteryOptimizations(context.packageName)
     }
 
-    /**
-     * True when this app was not installed by a known app store. On Android 13 and newer,
-     * sideloaded apps can have Accessibility and Display over other apps greyed out until
-     * the user allows restricted settings from the App info three-dot menu.
-     */
     fun isRestrictedSettingsLikely(context: Context): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isSideloaded(context)
 

@@ -9,8 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VaultParserTest {
-    // Same JSON shape that 1.5.3 wrote: version 3, no failedAttempts field, and the old
-    // AUTO_ON_OPEN keypad mode name. Base64 values are valid placeholders.
     private val vault153Json = """
         {
           "version": 3,
@@ -77,7 +75,6 @@ class VaultParserTest {
         assertEquals(4, lock.length)
         assertEquals(210_000, lock.iterations)
         assertEquals(1, lock.kdfVersion)
-        // 1.5.3 stored the old AUTO_ON_OPEN name; it maps to Automatic shuffle.
         assertEquals(KeypadMode.AUTO_EVERY_ATTEMPT, lock.keypadMode)
         assertEquals(mapOf("com.example.messages" to "lock-1"), parsed.assignments)
         assertEquals(0, parsed.failedAttempts.size)
@@ -174,8 +171,17 @@ class VaultParserTest {
         assertNull(VaultParser.parse("{}"))
         assertNull(VaultParser.parse("""{"locks": []}"""))
         assertNull(VaultParser.parse("""{"locks": {}, "assignments": {}}"""))
-        // A non-object lock entry must not be skipped.
         assertNull(VaultParser.parse("""{"locks": [1], "assignments": {}}"""))
+    }
+
+    @Test
+    fun shuffleEveryKeyModeParses() {
+        val json = mutate { root ->
+            root.getJSONArray("locks").getJSONObject(1).put("keypadMode", "AUTO_EVERY_KEY")
+        }
+        val parsed = VaultParser.parse(json)
+        assertNotNull(parsed)
+        assertEquals(KeypadMode.AUTO_EVERY_KEY, parsed!!.locks.first { !it.admin }.keypadMode)
     }
 
     @Test

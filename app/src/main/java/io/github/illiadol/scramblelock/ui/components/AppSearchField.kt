@@ -11,9 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.illiadol.scramblelock.ui.theme.AppIcons
 
-/**
- * Search field used on every app picker screen: live filtering, clear button, same look.
- */
 @Composable
 fun AppSearchField(
     value: String,

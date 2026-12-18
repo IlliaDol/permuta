@@ -82,7 +82,6 @@ fun ScrambleLockRoot() {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            // Refresh permission cards and app state after returning from system settings.
             if (event == Lifecycle.Event.ON_RESUME) resumeTick += 1
         }
         lifecycleOwner.lifecycle.addObserver(observer)

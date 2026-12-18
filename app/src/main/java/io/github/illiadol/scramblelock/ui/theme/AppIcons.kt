@@ -6,9 +6,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
-/**
- * Small set of Material-style vector icons kept in code so the app needs no icon library.
- */
 object AppIcons {
     val Lock = icon(
         "Lock",

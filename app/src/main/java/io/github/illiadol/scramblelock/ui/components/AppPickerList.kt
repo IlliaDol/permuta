@@ -28,10 +28,6 @@ import androidx.compose.ui.unit.dp
 import io.github.illiadol.scramblelock.data.AppSearch
 import io.github.illiadol.scramblelock.data.LockableApp
 
-/**
- * Searchable app list with checkboxes, used by the lock editor.
- * The checked state comes from [assignedPackages], so the count stays correct while filtered.
- */
 @Composable
 fun AppPickerList(
     apps: List<LockableApp>,

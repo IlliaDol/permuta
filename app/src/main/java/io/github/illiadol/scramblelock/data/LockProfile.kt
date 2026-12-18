@@ -10,16 +10,17 @@ enum class CharsetPreset(val title: String, val description: String) {
 }
 
 enum class KeypadMode(val title: String, val description: String) {
-    /** New key order when the lock opens and after every wrong code. Keys do not move while typing. */
+    AUTO_EVERY_KEY(
+        "Shuffle every key",
+        "New random key order after every tap. Strongest defense against video and thumb-tracking attacks.",
+    ),
     AUTO_EVERY_ATTEMPT(
-        "Automatic shuffle",
+        "Shuffle per attempt",
         "New key order when the lock opens and after every wrong code. Keys stay in place while you type.",
     ),
-
-    /** Fixed order chosen by the user. The same layout is used on every unlock. */
     MANUAL(
         "Manual fixed layout",
-        "Arrange the keys once. The same layout is used on every unlock.",
+        "Same layout on every unlock. Vulnerable to video attacks even when the screen is hidden.",
     ),
 }
 
@@ -37,7 +38,6 @@ data class LockProfile(
     val kdfVersion: Int = CodeHasher.KDF_VERSION_LEGACY,
     val admin: Boolean = false,
 ) {
-    /** The order shown on the keypad. A bad manual layout falls back to the default order. */
     val effectiveLayout: String
         get() = if (keypadMode == KeypadMode.MANUAL && KeypadLayouts.isValidLayout(layout, charset)) {
             layout

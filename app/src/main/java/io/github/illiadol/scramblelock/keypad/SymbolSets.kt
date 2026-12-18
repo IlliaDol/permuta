@@ -1,10 +1,5 @@
 package io.github.illiadol.scramblelock.keypad
 
-/**
- * Symbol groups offered in the code editor.
- *
- * [ALL_ORDERED] is the canonical order used to build and save a custom set.
- */
 object SymbolSets {
     const val DIGITS = "0123456789"
     const val UPPERCASE = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"

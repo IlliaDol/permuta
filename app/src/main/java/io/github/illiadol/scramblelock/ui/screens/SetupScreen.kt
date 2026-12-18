@@ -388,7 +388,7 @@ fun SetupScreen(
                     InfoLine("The lock screen uses an Accessibility overlay window, so Permuta does not need Display over other apps. Settings, installer, store and OEM security screens are guarded when they show Permuta's own app label.")
                     InfoLine("Each lock has its own code, symbols and keypad. One lock can protect one app or several apps.")
                     InfoLine("Unlocking an app unlocks that app only. Other apps in the same lock still ask for the code.")
-                    InfoLine("Automatic mode reshuffles the keys when the lock opens and after each wrong code. It does not reshuffle after each key press. Manual mode keeps the layout you arrange by hand.")
+                    InfoLine("Shuffle every key reshuffles after every tap to resist video and thumb-tracking attacks. Shuffle per attempt reshuffles on open and after each wrong code. Manual mode keeps a fixed layout.")
                     InfoLine("After 5 wrong codes the keypad locks for 30 seconds. More wrong codes make the delay longer, up to 6 hours. The counter is saved and stays after a restart.")
                     InfoLine("Codes are saved only as salted PBKDF2-HMAC-SHA256 hashes (600,000 rounds for new locks). The vault is encrypted with an AES-256-GCM Android Keystore key. No network permission, no analytics and no ads.")
                     InfoLine("A 16-character recovery code is shown once at setup. Only its hash is stored. Use it to reset a forgotten owner code.")

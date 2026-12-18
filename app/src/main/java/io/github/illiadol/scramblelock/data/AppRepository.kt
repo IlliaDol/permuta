@@ -13,19 +13,8 @@ data class LockableApp(
     val icon: Bitmap?,
 )
 
-/**
- * Settings, installers, stores, Play Protect and OEM security/app-management packages that the
- * accessibility service watches with its label check. They cannot be assigned a normal app
- * lock, so they are skipped in the app list. This list is best effort: OEM packages differ by
- * model and ROM.
- *
- * Launchers are not listed here. A launcher shows Permuta's label on the home screen and in
- * the app list, so a label check on a launcher would lock the home screen. Launchers are
- * skipped in the app list instead.
- */
 object TamperGuardPackages {
     val all: Set<String> = setOf(
-        // AOSP and Google
         "com.android.settings",
         "com.google.android.packageinstaller",
         "com.android.packageinstaller",
@@ -33,21 +22,17 @@ object TamperGuardPackages {
         "com.android.permissioncontroller",
         "com.android.vending",
         "com.google.android.apps.security.securitycenter",
-        // Google Play services: Play Protect scan and uninstall warning screens (best effort).
         "com.google.android.gms",
-        // Samsung
         "com.samsung.android.lool",
         "com.samsung.android.sm",
         "com.samsung.android.sm_cn",
         "com.samsung.android.sm.devicesecurity",
         "com.samsung.android.packageinstaller",
         "com.sec.android.app.samsungapps",
-        // Xiaomi / MIUI / HyperOS
         "com.miui.securitycenter",
         "com.miui.packageinstaller",
         "com.miui.securityadd",
         "com.xiaomi.market",
-        // OPPO / OnePlus / Realme (ColorOS and OxygenOS)
         "com.coloros.safecenter",
         "com.oplus.safecenter",
         "com.oppo.safe",
@@ -56,23 +41,17 @@ object TamperGuardPackages {
         "com.oplus.appstore",
         "com.oneplus.security",
         "com.oneplus.appstore",
-        // Huawei / Honor
         "com.huawei.systemmanager",
         "com.huawei.packageinstaller",
         "com.huawei.appmarket",
         "com.hihonor.systemmanager",
         "com.hihonor.packageinstaller",
         "com.hihonor.appmarket",
-        // vivo / iQOO
         "com.iqoo.secure",
         "com.vivo.appstore",
     )
 }
 
-/**
- * Lists launchable apps that are safe to lock. Launchers, the default dialer, System UI,
- * Permuta itself and the tamper-guard packages are always skipped.
- */
 class AppRepository(context: Context) {
     private val appContext = context.applicationContext
 

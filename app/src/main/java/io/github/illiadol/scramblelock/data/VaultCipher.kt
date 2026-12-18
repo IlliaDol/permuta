@@ -19,19 +19,6 @@ sealed interface VaultDecryptResult {
     data class Failure(val kind: DecryptFailureKind) : VaultDecryptResult
 }
 
-/**
- * Encrypts the lock vault with an AES-256-GCM key held by Android Keystore.
- *
- * The vault is fail-closed: [encrypt] throws when Keystore is not available (it never falls
- * back to plaintext), [decrypt] accepts only values written by [encrypt], and [decrypt] only
- * reads an existing key. It never creates a new key, so a lost key is reported as an unreadable
- * vault instead of being silently replaced. Older values marked "plain:" can be read once
- * through [decryptLegacyPlain] for migration only.
- *
- * [decrypt] also classifies failures. A missing key, a bad GCM tag or padding, an unrecoverable
- * key and a malformed value cannot be fixed by a retry ([DecryptFailureKind.PERMANENT]).
- * Keystore or provider availability errors may clear on their own ([DecryptFailureKind.RETRYABLE]).
- */
 object VaultCipher {
     private const val KEY_ALIAS = "scramblelock_vault_v1"
     private const val KEYSTORE = "AndroidKeyStore"
@@ -40,7 +27,6 @@ object VaultCipher {
     private const val LEGACY_PLAIN_PREFIX = "plain:"
     private const val MAX_CAUSE_DEPTH = 8
 
-    /** Encrypts [plaintext] or throws. Never returns plaintext. Creates the key if it is missing. */
     fun encrypt(plaintext: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -52,10 +38,6 @@ object VaultCipher {
         return KEYSTORE_PREFIX + iv + ":" + body
     }
 
-    /**
-     * Decrypts a Keystore-encrypted vault and reports why a failure happened. Never creates a
-     * key and never returns plaintext on failure.
-     */
     fun decrypt(stored: String): VaultDecryptResult {
         if (!stored.startsWith(KEYSTORE_PREFIX)) {
             return VaultDecryptResult.Failure(DecryptFailureKind.PERMANENT)
@@ -78,7 +60,6 @@ object VaultCipher {
             return VaultDecryptResult.Failure(classifyDecryptFailure(error))
         }
         if (key == null) {
-            // A missing key is permanent: decrypt never creates a replacement key.
             return VaultDecryptResult.Failure(DecryptFailureKind.PERMANENT)
         }
         return try {
@@ -91,10 +72,6 @@ object VaultCipher {
         }
     }
 
-    /**
-     * Permanent failures cannot be fixed by retrying. Any other exception (for example a
-     * temporarily unavailable Keystore provider) is treated as retryable.
-     */
     internal fun classifyDecryptFailure(error: Throwable): DecryptFailureKind {
         var current: Throwable? = error
         var depth = 0
@@ -113,14 +90,12 @@ object VaultCipher {
 
     fun isLegacyPlain(stored: String): Boolean = stored.startsWith(LEGACY_PLAIN_PREFIX)
 
-    /** One-time migration helper for old "plain:" vaults. Returns null on failure. */
     fun decryptLegacyPlain(stored: String): String? = runCatching {
         require(stored.startsWith(LEGACY_PLAIN_PREFIX)) { "Not a legacy plain vault" }
         val body = stored.removePrefix(LEGACY_PLAIN_PREFIX)
         String(Base64.decode(body, Base64.NO_WRAP), Charsets.UTF_8)
     }.getOrNull()
 
-    /** Deletes the vault key. Used only by the explicit "erase Permuta data" action. */
     fun deleteKey() {
         runCatching {
             val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }

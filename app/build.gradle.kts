@@ -3,13 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Release signing uses the permanent Permuta release keystore (PKCS12, alias "permuta").
-// The keystore and its passwords are not part of this repository. Set these environment
-// variables before you run assembleRelease:
-//   PERMUTA_RELEASE_STORE_FILE      absolute path to permuta-release.p12
-//   PERMUTA_RELEASE_STORE_PASSWORD  keystore password
-//   PERMUTA_RELEASE_KEY_PASSWORD    key password (defaults to the store password)
-//   PERMUTA_RELEASE_KEY_ALIAS       key alias (defaults to "permuta")
 val releaseStorePath = System.getenv("PERMUTA_RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }
 val releaseStorePassword = System.getenv("PERMUTA_RELEASE_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
 val releaseKeyAlias = System.getenv("PERMUTA_RELEASE_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "permuta"

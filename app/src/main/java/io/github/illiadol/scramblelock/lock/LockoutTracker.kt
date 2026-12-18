@@ -4,10 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
 
-/**
- * Delay policy after wrong codes. The first [FREE_ATTEMPTS] wrong codes have no delay.
- * After that the delay grows with each wrong code.
- */
 object LockoutPolicy {
     const val FREE_ATTEMPTS = 5
 
@@ -24,11 +20,6 @@ object LockoutPolicy {
 
 data class LockoutState(val attempts: Int, val lockedUntil: Long)
 
-/**
- * Saved lockout record for one lock. [lockedUntil] uses elapsedRealtime. [writtenAt] is the
- * elapsedRealtime value when the record was saved; a smaller clock later means the phone
- * rebooted, even if the boot count could not be read.
- */
 data class LockoutRecord(
     val attempts: Int,
     val lockedUntil: Long,
@@ -53,13 +44,6 @@ interface LockoutStorage {
     }
 }
 
-/**
- * Persistent wrong-code counter. The attempt is counted and saved before the code is checked.
- * The deadline uses elapsedRealtime, so the boot count and write time are stored with it. After
- * a reboot (boot count changed, elapsed clock went backwards, or the remaining time exceeds the
- * policy maximum) the full penalty for the current attempt count starts again. The remaining
- * time is always capped at the policy maximum. The counter stays until a correct code clears it.
- */
 class LockoutEngine(
     private val storage: LockoutStorage,
     private val elapsedRealtime: () -> Long,
@@ -84,11 +68,6 @@ class LockoutEngine(
     @Synchronized
     fun isLockedOut(lockId: String): Boolean = remainingMs(lockId) > 0L
 
-    /**
-     * Counts one attempt and commits it synchronously before the caller verifies the code.
-     * If the lock is still in a lockout window, the attempt is not counted and the current
-     * state is returned, so the caller must not verify.
-     */
     @Synchronized
     fun beginAttempt(lockId: String): LockoutState {
         val current = normalized(lockId)
@@ -109,7 +88,6 @@ class LockoutEngine(
         storage.remove(lockId)
     }
 
-    /** Applies a pending reboot penalty and updates the stored boot count once. */
     private fun normalized(lockId: String): LockoutRecord {
         val currentBoot = bootCount()
         val now = elapsedRealtime()
@@ -117,8 +95,6 @@ class LockoutEngine(
         val maxMs = maxLockoutMs(record.attempts)
         val bootChanged = record.bootCount != currentBoot
         val clockWentBack = record.writtenAt > 0L && now < record.writtenAt
-        // A valid deadline is never further away than the policy maximum. More than that
-        // means the elapsed clock restarted (reboot), even when the boot count is unreadable.
         val overPolicyMaximum = record.lockedUntil > 0L && record.lockedUntil - now > maxMs
         if (!bootChanged && !clockWentBack && !overPolicyMaximum) return record
 
@@ -178,7 +154,6 @@ class SharedPreferencesLockoutStorage(context: Context) : LockoutStorage {
     }
 }
 
-/** App-wide lockout tracker. Call [init] once with a Context to enable persistent storage. */
 object LockoutTracker {
     private val memoryEngine = LockoutEngine(
         storage = LockoutStorage.Memory(),
@@ -215,14 +190,12 @@ object LockoutTracker {
 
     fun isLockedOut(lockId: String): Boolean = engine.isLockedOut(lockId)
 
-    /** Counts and commits the attempt before the code check. */
     fun beginAttempt(lockId: String): LockoutState = engine.beginAttempt(lockId)
 
     fun recordFailure(lockId: String): LockoutState = engine.recordFailure(lockId)
 
     fun recordSuccess(lockId: String) = engine.recordSuccess(lockId)
 
-    /** Removes all saved lockout records. Used only by the explicit erase action. */
     fun eraseAll(context: Context) {
         SharedPreferencesLockoutStorage.clear(context)
     }

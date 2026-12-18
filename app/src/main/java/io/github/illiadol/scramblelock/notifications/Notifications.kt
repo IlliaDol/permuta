@@ -13,7 +13,6 @@ import androidx.core.content.ContextCompat
 import io.github.illiadol.scramblelock.MainActivity
 import io.github.illiadol.scramblelock.R
 
-/** High-priority local alerts. The app has no network permission and sends nothing. */
 object Notifications {
     private const val CHANNEL_ALERTS = "security_alerts"
     private const val ID_SERVICE_OFF = 1001

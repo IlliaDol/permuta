@@ -5,10 +5,6 @@ import java.util.Random
 import kotlin.math.ln
 
 object Scramble {
-    /**
-     * Unbiased Fisher-Yates shuffle with SecureRandom by default.
-     * Returns a new list with every symbol of [charset] in random order.
-     */
     fun shuffled(charset: String, random: Random = SecureRandom()): List<Char> {
         val symbols = charset.toMutableList()
         for (i in symbols.lastIndex downTo 1) {
@@ -20,10 +16,6 @@ object Scramble {
         return symbols
     }
 
-    /**
-     * Shuffles like [shuffled] but never returns the same order as [previous] while another
-     * order exists. This avoids showing the same keypad twice in a row after a wrong code.
-     */
     fun shuffledDifferent(
         charset: String,
         previous: String?,
@@ -37,7 +29,6 @@ object Scramble {
             tries += 1
         }
         if (previous != null && result.joinToString("") == previous && charset.length >= 2) {
-            // Guaranteed different: swap the first two symbols of the rejected order.
             val fallback = result.toMutableList()
             val tmp = fallback[0]
             fallback[0] = fallback[1]
@@ -55,7 +46,6 @@ object Scramble {
         else -> 6
     }
 
-    /** Rough hint only: assumes each symbol is chosen independently and uniformly. */
     fun entropyBits(charsetSize: Int, length: Int): Double {
         if (charsetSize < 2 || length <= 0) return 0.0
         return length * (ln(charsetSize.toDouble()) / ln(2.0))

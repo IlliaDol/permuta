@@ -15,14 +15,6 @@ internal data class ParsedVault(
     val recoveryIterations: Int,
 )
 
-/**
- * Strict parser for the decrypted vault JSON. Any damaged lock or assignment entry makes the
- * whole vault unreadable (fail closed) instead of silently dropping it. Dropping the admin lock
- * used to turn off the owner gate and the tamper guard.
- *
- * The parser is pure Kotlin (plus org.json) so it can be unit tested on the JVM. It accepts the
- * 1.5.3 format (no failedAttempts field, keypad mode AUTO_ON_OPEN) and the 1.5.4+ format.
- */
 internal object VaultParser {
     fun parse(json: String): ParsedVault? {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
